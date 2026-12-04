@@ -33,7 +33,7 @@ const Main = styled.main`flex: 1; min-width: 0; padding: 1.2rem; display: flex; 
 const NAV = [
   { group: 'App', items: [
     ['/', '📊', 'Overview'], ['/users', '👥', 'Users'], ['/access', '✅', 'Access Approval'], ['/registration', '📝', 'Registration'], ['/absences', '🙋', 'Can’t Make It'], ['/analytics', '📈', 'App Analytics'],
-    ['/videos', '🎬', 'Videos'], ['/video-stats', '📉', 'Video Stats'], ['/billing', '💳', 'Billing'], ['/notices', '📌', 'Notices'], ['/popups', '🪟', 'Popups'], ['/notifications', '🔔', 'Notifications'],
+    ['/videos', '🎬', 'Videos'], ['/video-stats', '📉', 'Video Stats'], ['/billing', '💳', 'Billing'], ['/notices', '📌', 'Notices'], ['/popups', '🪟', 'Popups'], ['/notifications', '🔔', 'Notifications'], ['/data', '🗄️', 'Data'],
   ] },
   { group: 'Live', live: true, items: [
     ['/live', '🎥', 'Studio'], ['/live/classes', '🗓', 'Classes'], ['/live/viewers', '🙋', 'Viewers'], ['/live/analytics', '📈', 'Live Analytics'],

@@ -29,6 +29,7 @@ const StudentProfile = lazy(() => import('@shared/pages/admin/StudentProfile'));
 const AccessApproval = lazy(() => import('@shared/pages/admin/AccessApproval'));
 const Registration = lazy(() => import('@shared/pages/admin/Registration'));
 const Absences = lazy(() => import('@shared/pages/admin/Absences'));
+const Data = lazy(() => import('@shared/pages/admin/Data'));
 const AppAnalytics = lazy(() => import('@shared/pages/admin/Analytics'));
 const Videos = lazy(() => import('@shared/pages/admin/Videos'));
 const VideoStats = lazy(() => import('@shared/pages/admin/VideoStats'));
@@ -108,6 +109,7 @@ export default function App() {
                             <Route path="/access" element={<AccessApproval />} />
                             <Route path="/registration" element={<Registration />} />
                             <Route path="/absences" element={<Absences />} />
+                            <Route path="/data" element={<Data />} />
                             <Route path="/analytics" element={<AppAnalytics />} />
                             <Route path="/videos" element={<Videos />} />
                             <Route path="/video-stats" element={<VideoStats />} />
