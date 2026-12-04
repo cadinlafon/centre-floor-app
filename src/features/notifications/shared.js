@@ -4,6 +4,7 @@
 
 export const CATEGORIES = [
   { id: 'chat', label: 'Chat messages', hint: '“Class Chat — New message” (never the message itself)' },
+  { id: 'mention', label: 'Mentions', hint: 'When someone @mentions you in Class Chat' },
   { id: 'thread', label: 'Thread replies', hint: 'Replies in threads you started or replied to' },
   { id: 'notice', label: 'New announcements', hint: 'Notices from the studio' },
   { id: 'class', label: 'Class updates', hint: 'Cancellations and schedule changes' },

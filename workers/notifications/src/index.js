@@ -8,7 +8,8 @@
 //   POST /thread-reply        { threadId, replyId }         sender only
 //   POST /notice-published    { noticeId }                  admins; once per notice, ever
 //   POST /live-started        { sessionId }                 admins; once per start
-//   POST /admin-event         { type: 'bug-report'|'feature-suggestion', id }   the author, once
+//   POST /admin-event         { type: 'bug-report'|'feature-suggestion'|'absence', id }   the author, once
+//   POST /link-preview        { messageId }                 sender only: saves a preview of the first link on the message
 //   POST /send                { title, body, audience[], category, link, preview?, requestId }   admins
 //   POST /test                send a test push to my devices
 //   GET  /health
@@ -22,7 +23,7 @@ import { drainOutbox } from './deliver.js';
 import { ROSTER_KEY, isMember } from './recipients.js';
 import { cache } from './cache.js';
 import {
-  HttpError, adminSend, chatMessage, drainQueue, liveCron, liveStarted, memberAdminEvent, noticePublished,
+  HttpError, adminSend, chatMessage, drainQueue, linkPreview, liveCron, liveStarted, memberAdminEvent, noticePublished,
   scanSubmissions, settings, testPush, threadReply,
 } from './events.js';
 import { normalizePrefs } from '../../../src/features/notifications/shared.js';
@@ -38,7 +39,7 @@ export function makeContext(env, fetcher = fetch) {
 }
 
 // ── rate limits (per isolate; the event ledger is the hard guarantee against repeats) ─────
-const LIMITS = { 'chat-message': 30, 'thread-reply': 30, 'register-device': 10, 'unregister-device': 10, preferences: 20, send: 6, test: 3, 'live-started': 10, 'notice-published': 20, 'admin-event': 10 };
+const LIMITS = { 'chat-message': 30, 'thread-reply': 30, 'register-device': 10, 'unregister-device': 10, preferences: 20, send: 6, test: 3, 'live-started': 10, 'notice-published': 20, 'admin-event': 20, 'link-preview': 30 };
 const buckets = new Map();
 export const resetRateLimits = () => buckets.clear();   // tests
 function rateLimited(uid, route) {
@@ -149,6 +150,7 @@ const ROUTES = {
   'POST /notice-published': noticePublished,
   'POST /live-started': liveStarted,
   'POST /admin-event': memberAdminEvent,
+  'POST /link-preview': linkPreview,
   'POST /send': adminSend,
   'POST /test': testPush,
 };

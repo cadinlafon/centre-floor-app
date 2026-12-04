@@ -8,6 +8,7 @@ import { passwordProblems } from '../../src/features/billing/shared.js';
 import { isAdminProfile } from '../../src/utils/videoVisibility.js';
 import { queueNotification } from '../lib/notifyQueue.js';
 import { ACCESS_IDS, membershipFor, normalizeRegistration } from '../../src/features/registration/shared.js';
+import { assignHandles } from '../../src/features/chat/text.js';
 
 // Joining Élan: request → admin approval → one-time secure link → account (+ payment for paid online).
 // Access types: 'studio', 'online' (plan + payment), 'free' (no payment, live classes free).
@@ -17,6 +18,8 @@ import { ACCESS_IDS, membershipFor, normalizeRegistration } from '../../src/feat
 //   deny      admin   turn a request down
 //   check     public  is this link still good? (who it's for, what's being set up)
 //   redeem    public  set a password (+ plan and payment for online) and create the account
+//   directory member  everyone in the app, for Class Chat's member list and @mentions:
+//                     names and @handles only (never emails). Handles are given out here.
 //
 // The link's token is 256 random bits. Only its SHA-256 hash is stored (signupInvites/{hash},
 // which no browser can read), it's tied to the email that was approved, works once, and
@@ -37,6 +40,11 @@ async function handleRequest(event) {
     switch (body.action) {
       case 'check': return await check(db, body);
       case 'redeem': return await redeem(db, body);
+      case 'directory': {
+        const caller = await getCallerUser(db, event);
+        if (!isMemberProfile(caller)) return json(403, { ok: false, error: 'Members only.' });
+        return await directory(db);
+      }
       case 'approve':
       case 'deny': {
         const caller = await getCallerUser(db, event);
@@ -49,6 +57,25 @@ async function handleRequest(event) {
     if (err instanceof PaymentError) return json(err.status, { ok: false, error: err.message });
     throw err;
   }
+}
+
+const isMemberProfile = (u) => Boolean(u) && (u.status === 'approved' || isAdminProfile(u)) && u.status !== 'denied' && u.disabled !== true;
+
+async function directory(db) {
+  const snap = await db.collection('users').get();
+  const people = snap.docs.map(d => ({ id: d.id, ...d.data() })).filter(isMemberProfile)
+    .sort((a, b) => ms(a.createdAt) - ms(b.createdAt) || a.id.localeCompare(b.id));
+  const handles = assignHandles(people);
+  // Save handles that are new or changed, so they stay the same from now on.
+  const changed = people.filter(p => p.handle !== handles[p.id]);
+  for (let i = 0; i < changed.length; i += 400) {
+    const batch = db.batch();
+    changed.slice(i, i + 400).forEach(p => batch.update(db.collection('users').doc(p.id), { handle: handles[p.id] }));
+    await batch.commit();
+  }
+  const members = people.map(p => ({ uid: p.id, name: String(p.name || 'Member').slice(0, 80), handle: handles[p.id], isAdmin: isAdminProfile(p) }))
+    .sort((a, b) => a.name.localeCompare(b.name));
+  return json(200, { ok: true, members });
 }
 
 async function approve(db, caller, body) {

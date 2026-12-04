@@ -139,3 +139,19 @@ test('the admin can change what a request is approved as, and the link time come
   const bad = await call('coach', { action: 'approve', requestId: 'r-online', type: 'vip' });     // unknown → keeps the request's type
   assert.equal((await data(`signupInvites/${createHash('sha256').update(bad.body.token).digest('hex')}`)).type, 'online');
 });
+
+test('member directory: members only; names and unique @handles, never emails; handles are kept', async () => {
+  await db.doc('users/coach').set({ name: 'Coach', email: 'coach@test.dev', role: 'admin', status: 'approved', createdAt: 1 });
+  await db.doc('users/mia').set({ name: 'Mia Lee', email: 'mia@test.dev', role: 'student', status: 'approved', createdAt: 2 });
+  await db.doc('users/mia2').set({ name: 'Mia Lee', email: 'mia2@test.dev', role: 'student', status: 'approved', createdAt: 3 });
+  await db.doc('users/pend').set({ name: 'Pending', email: 'p@test.dev', role: 'student', status: 'pending', createdAt: 4 });
+  assert.equal((await call(null, { action: 'directory' })).status, 403);
+  const r = await call('mia', { action: 'directory' });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.deepEqual(r.body.members.map(m => [m.uid, m.handle]), [['coach', 'coach'], ['mia', 'mialee'], ['mia2', 'mialee2']]);
+  assert.equal(JSON.stringify(r.body).includes('@test.dev'), false);
+  assert.equal((await data('users/mia2')).handle, 'mialee2');                               // saved, so it never changes
+  await db.doc('users/mia').update({ handle: 'mia' });                                      // an admin renamed it
+  const again = await call('mia', { action: 'directory' });
+  assert.deepEqual(again.body.members.map(m => m.handle), ['coach', 'mia', 'mialee2']);
+});

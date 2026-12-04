@@ -37,8 +37,16 @@ async function fetcher(url, init) {
     fcm.sent.push({ token: message.token, ...message.data });
     return Response.json({ name: 'projects/x/messages/1' });
   }
+  // Pages for link previews.
+  if (/^https:\/\/(www\.)?news\.example\//.test(u)) {
+    pages.push(u);
+    return new Response(`<html><head><title>Fallback</title><meta property="og:title" content="Barre &amp; Stretch Tips">
+      <meta name="description" content="Five easy moves"><meta property="og:image" content="/img/cover.jpg"><meta property="og:site_name" content="News Example"></head><body>…</body></html>`, { headers: { 'content-type': 'text/html; charset=utf-8' } });
+  }
+  if (u.startsWith('https://plain.example/')) { pages.push(u); return new Response('just text', { headers: { 'content-type': 'text/plain' } }); }
   return fetch(url, init);
 }
+const pages = [];
 
 const env = (over = {}) => ({
   FIREBASE_PROJECT_ID: PROJECT, FIRESTORE_EMULATOR_HOST: process.env.FIRESTORE_EMULATOR_HOST,
@@ -67,7 +75,7 @@ const PEOPLE = {
 };
 async function wipe() {
   resetRateLimits();
-  for (const col of ['users', 'notificationDevices', 'notificationPrefs', 'notificationEvents', 'notificationOutbox', 'notificationQueue', 'notificationSettings', 'notifications', 'messages', 'chatThreads', 'notices', 'liveSessions', 'accessRequests', 'contactMessages', 'bugReports']) {
+  for (const col of ['users', 'notificationDevices', 'notificationPrefs', 'notificationEvents', 'notificationOutbox', 'notificationQueue', 'notificationSettings', 'notifications', 'messages', 'chatThreads', 'notices', 'liveSessions', 'accessRequests', 'contactMessages', 'bugReports', 'absences']) {
     for (const d of (await db.collection(col).listDocuments())) await db.recursiveDelete(d);
   }
   for (const [id, u] of Object.entries(PEOPLE)) await db.doc(`users/${id}`).set(u);
@@ -234,6 +242,56 @@ test('bug reports: only the author can raise the alert, once', async () => {
   await call('ann', '/admin-event', { type: 'bug-report', id: ref.id });
   await call('ann', '/admin-event', { type: 'bug-report', id: ref.id });
   assert.deepEqual(pushedTo(), [tok('coach')]);
+});
+
+test('@mentions: the people mentioned get “You were mentioned” (and an inbox entry) instead of “New message”', async () => {
+  await db.doc('notificationPrefs/bo').set({ categories: { chat: false } });                 // chat pushes off, mentions still on
+  const ref = await db.collection('messages').add({ room: 'class-chat', text: 'Thanks @ann and @bo!', senderId: 'cadin', senderName: 'Cadin LaFon', createdAt: Timestamp.now(), mentions: ['ann', 'bo', 'cadin', 'ghost'] });
+  const r = await call('cadin', '/chat-message', { messageId: ref.id });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  const byTok = Object.fromEntries(fcm.sent.map(m => [m.token, m]));
+  assert.equal(byTok[tok('ann')].body, 'You were mentioned in a message');
+  assert.equal(byTok[tok('bo')].body, 'You were mentioned in a message');
+  assert.equal(byTok[tok('ann')].link, `https://app.test/class-chat?m=${ref.id}`);
+  assert.equal(byTok[tok('coach')].body, 'New message');
+  assert.equal(byTok[tok('cadin')], undefined);                                               // never yourself
+  assert.equal(fcm.sent.length, 3);                                                           // one push each, not two
+  assert.equal((await inbox('ann')).length, 1);
+  assert.equal((await inbox('coach')).length, 0);                                             // plain chat has no inbox entry
+  assert.ok(fcm.sent.every(m => !JSON.stringify(m).includes('Thanks')));
+});
+
+test('link previews: sender only, saved on the message, cached; non-pages and private addresses get no card', async () => {
+  pages.length = 0;
+  const ref = await db.collection('messages').add({ room: 'class-chat', text: 'Read this www.news.example/post?id=1.', senderId: 'ann', senderName: 'Ann', createdAt: Timestamp.now() });
+  assert.equal((await call('bo', '/link-preview', { messageId: ref.id })).status, 403);
+  const r = await call('ann', '/link-preview', { messageId: ref.id });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  const saved = (await ref.get()).data().linkPreview;
+  assert.deepEqual(saved, { url: 'https://www.news.example/post?id=1', title: 'Barre & Stretch Tips', description: 'Five easy moves', image: 'https://www.news.example/img/cover.jpg', site: 'News Example' });
+  await call('ann', '/link-preview', { messageId: ref.id });
+  assert.equal(pages.length, 1);                                                              // second time from the cache
+  // Edited to a non-page link → the card goes away.
+  await ref.update({ text: 'never mind https://plain.example/file.txt' });
+  await call('ann', '/link-preview', { messageId: ref.id });
+  assert.equal((await ref.get()).data().linkPreview, null);
+  // Private / local addresses are never fetched.
+  pages.length = 0;
+  const local = await db.collection('messages').add({ room: 'class-chat', text: 'http://192.168.1.1/admin http://localhost:8080', senderId: 'ann', senderName: 'Ann', createdAt: Timestamp.now() });
+  assert.equal((await call('ann', '/link-preview', { messageId: local.id })).body.preview, null);
+  assert.equal(pages.length, 0);
+});
+
+test('can’t make it: the member raises it, admins get one push with the class and reason', async () => {
+  const start = Timestamp.fromMillis(Date.parse('2026-12-08T17:30:00Z'));
+  await db.doc('absences/ev9_ann').set({ authorId: 'ann', authorName: 'Ann', eventId: 'ev9', eventTitle: 'Barre Basics', classStart: start, reason: 'sick', note: 'Feel better soon', createdAt: Timestamp.now() });
+  assert.equal((await call('bo', '/admin-event', { type: 'absence', id: 'ev9_ann' })).status, 403);
+  await call('ann', '/admin-event', { type: 'absence', id: 'ev9_ann' });
+  await call('ann', '/admin-event', { type: 'absence', id: 'ev9_ann' });
+  assert.deepEqual(pushedTo(), [tok('coach')]);
+  assert.equal(fcm.sent[0].title, 'Can’t Make It');
+  assert.match(fcm.sent[0].body, /^Ann can’t make Barre Basics \(Tue, Dec 8, 10:30 AM\) — sick\.$/);
+  assert.equal(fcm.sent[0].link, 'https://admin.test/absences');
 });
 
 // ── live ─────────────────────────────────────────────────────────────────────

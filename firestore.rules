@@ -35,7 +35,7 @@ service cloud.firestore {
 
     match /users/{uid} {
       // Fields that decide what someone can access. Only admins (or the server) change them.
-      function accessFields() { return ['role', 'status', 'class', 'membership', 'registeredVia', 'inviteToken']; }
+      function accessFields() { return ['role', 'status', 'class', 'membership', 'registeredVia', 'inviteToken', 'handle']; }
       // Self-signup from an emailed invite (SetPassword): the invite must be pending, unexpired
       // and addressed to this account's email, and the profile must be exactly what it grants.
       function validInviteSignup() {
@@ -228,6 +228,45 @@ service cloud.firestore {
       allow get, list: if isApproved();
       allow create, update: if isApproved() && request.resource.data.userId == request.auth.uid;
       allow delete: if isApproved() && resource.data.userId == request.auth.uid;
+    }
+
+    // Who's in the app right now (Class Chat's member list): each person writes only their own.
+    match /presence/{uid} {
+      allow get, list: if isApproved();
+      allow create, update: if isApproved() && isOwner(uid)
+        && request.resource.data.keys().hasOnly(['state', 'at'])
+        && request.resource.data.state in ['active', 'away']
+        && request.resource.data.at is int && request.resource.data.at <= request.time.toMillis() + 300000;
+      allow delete: if isOwner(uid) || isAdmin();
+    }
+
+    // How far each person has read in a chat room (the 👁 count on each message).
+    match /chatReads/{id} {
+      allow get, list: if isApproved();
+      allow create, update: if isApproved() && id == request.resource.data.room + '_' + request.auth.uid
+        && request.resource.data.keys().hasOnly(['room', 'userId', 'readTo', 'at'])
+        && request.resource.data.userId == request.auth.uid
+        && request.resource.data.room is string && request.resource.data.room.size() <= 40
+        && request.resource.data.readTo is int
+        && (resource == null || request.resource.data.readTo >= resource.data.readTo);
+      allow delete: if isAdmin();
+    }
+
+    // "Can't make it" on the calendar: one per class per person; admins see them all and mark them seen.
+    match /absences/{id} {
+      allow get, list: if isAdmin() || (isApproved() && resource.data.authorId == request.auth.uid);
+      allow create: if isApproved() && id == request.resource.data.eventId + '_' + request.auth.uid
+        && request.resource.data.keys().hasOnly(['authorId', 'authorName', 'eventId', 'eventTitle', 'classStart', 'reason', 'note', 'createdAt'])
+        && request.resource.data.authorId == request.auth.uid
+        && request.resource.data.authorName is string && request.resource.data.authorName.size() <= 80
+        && request.resource.data.eventId is string && request.resource.data.eventId.size() <= 200
+        && request.resource.data.eventTitle is string && request.resource.data.eventTitle.size() <= 120
+        && request.resource.data.classStart is timestamp
+        && request.resource.data.reason in ['sick', 'travel', 'work', 'family', 'other']
+        && request.resource.data.note is string && request.resource.data.note.size() <= 300
+        && request.resource.data.createdAt == request.time;
+      allow update: if isAdmin() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['seenAt', 'seenBy']);
+      allow delete: if isAdmin() || (isApproved() && resource.data.authorId == request.auth.uid);
     }
 
     match /chatTyping/{id} {

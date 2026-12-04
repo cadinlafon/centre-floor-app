@@ -165,6 +165,51 @@ await t('registration settings: anyone reads, only admins write; grayed-out, hid
   await assertSucceeds(deleteDoc(doc(admin, 'registrationSettings/public')));
 });
 
+console.log('\nclass chat people, read counts, can\u2019t make it');
+await t('presence: members see who is active; each person writes only their own, nothing extra', async () => {
+  await assertSucceeds(setDoc(doc(mia, 'presence/mia'), { state: 'active', at: Date.now() }));
+  await assertSucceeds(getDocs(collection(admin, 'presence')));
+  await assertSucceeds(getDocs(collection(mia, 'presence')));
+  await assertFails(getDocs(collection(pat, 'presence')));                                   // not approved
+  await assertFails(getDocs(collection(anon, 'presence')));
+  await assertFails(setDoc(doc(mia, 'presence/admin1'), { state: 'active', at: Date.now() }));
+  await assertFails(setDoc(doc(mia, 'presence/mia'), { state: 'active', at: Date.now(), name: 'x' }));
+  await assertFails(setDoc(doc(mia, 'presence/mia'), { state: 'online', at: Date.now() }));
+  await assertFails(setDoc(doc(mia, 'presence/mia'), { state: 'active', at: Date.now() + 3600_000 }));   // far future
+  await assertFails(setDoc(doc(pat, 'presence/pat'), { state: 'active', at: Date.now() }));
+});
+await t('chat read positions: your own, for a room, and they only move forward', async () => {
+  await assertSucceeds(setDoc(doc(mia, 'chatReads/class-chat_mia'), { room: 'class-chat', userId: 'mia', readTo: 2000, at: now }));
+  await assertSucceeds(setDoc(doc(mia, 'chatReads/class-chat_mia'), { room: 'class-chat', userId: 'mia', readTo: 3000, at: now }));
+  await assertFails(setDoc(doc(mia, 'chatReads/class-chat_mia'), { room: 'class-chat', userId: 'mia', readTo: 1000, at: now }));
+  await assertFails(setDoc(doc(mia, 'chatReads/class-chat_admin1'), { room: 'class-chat', userId: 'admin1', readTo: 9000, at: now }));
+  await assertFails(setDoc(doc(mia, 'chatReads/other_mia'), { room: 'class-chat', userId: 'mia', readTo: 9000, at: now }));
+  await assertSucceeds(getDocs(query(collection(admin, 'chatReads'), where('room', '==', 'class-chat'))));
+  await assertFails(getDocs(collection(pat, 'chatReads')));
+});
+await t('members can’t give themselves a different @handle', async () => {
+  await assertFails(updateDoc(doc(mia, 'users/mia'), { handle: 'coach' }));
+  await assertSucceeds(updateDoc(doc(admin, 'users/mia'), { handle: 'mia' }));
+});
+await t('can’t make it: one per class per person, only yours; admins read all and only mark seen', async () => {
+  const a = { authorId: 'mia', authorName: 'Mia', eventId: 'ev1', eventTitle: 'Barre', classStart: new Date(Date.now() + 86400_000), reason: 'sick', note: 'Back Thursday', createdAt: now };
+  await assertSucceeds(setDoc(doc(mia, 'absences/ev1_mia'), a));
+  await assertFails(setDoc(doc(mia, 'absences/ev1_admin1'), a));                              // id must be yours
+  await assertFails(setDoc(doc(mia, 'absences/ev2_mia'), { ...a, eventId: 'ev2', authorId: 'admin1' }));
+  await assertFails(setDoc(doc(mia, 'absences/ev2_mia'), { ...a, eventId: 'ev2', reason: 'bored' }));
+  await assertFails(setDoc(doc(mia, 'absences/ev2_mia'), { ...a, eventId: 'ev2', note: 'x'.repeat(301) }));
+  await assertFails(setDoc(doc(mia, 'absences/ev2_mia'), { ...a, eventId: 'ev2', seenAt: now }));
+  await assertFails(setDoc(doc(pat, 'absences/ev1_pat'), { ...a, authorId: 'pat' }));        // not approved
+  await assertSucceeds(getDoc(doc(mia, 'absences/ev1_mia')));
+  await assertSucceeds(getDocs(query(collection(mia, 'absences'), where('authorId', '==', 'mia'))));
+  await assertFails(getDocs(collection(mia, 'absences')));                                     // not everyone's
+  await assertFails(updateDoc(doc(mia, 'absences/ev1_mia'), { seenAt: now }));
+  await assertSucceeds(getDocs(collection(admin, 'absences')));
+  await assertFails(updateDoc(doc(admin, 'absences/ev1_mia'), { note: 'changed' }));
+  await assertSucceeds(updateDoc(doc(admin, 'absences/ev1_mia'), { seenAt: now, seenBy: 'admin1' }));
+  await assertSucceeds(deleteDoc(doc(mia, 'absences/ev1_mia')));                               // "I can make it"
+});
+
 console.log('\nnotifications');
 await env.withSecurityRulesDisabled(async (ctx) => {
   const db = ctx.firestore();

@@ -6,6 +6,9 @@ import { firestore, ms } from './firestore.js';
 import { admins, byVisibility, except, isMember, loadAdmins, loadMembers, loadPeople, noticeAudience } from './recipients.js';
 import { noticeKind, normalizeReminderMinutes } from '../../../src/features/notifications/shared.js';
 import { isAdminProfile } from '../../../src/utils/videoVisibility.js';
+import { findUrls } from '../../../src/features/chat/text.js';
+import { cache } from './cache.js';
+import { hashId } from './google.js';
 
 export class HttpError extends Error {
   constructor(status, message) { super(message); this.status = status; }
@@ -42,14 +45,103 @@ export async function chatMessage(ctx, caller, { messageId }) {
   // (the chat's own unread badges cover that). Keeps Firestore reads/writes per message small.
   const devices = await devicesFor(ctx);
   const owners = new Set(devices.map(d => d.uid));
-  const recipients = except((await loadMembers(ctx)).filter(p => owners.has(p.uid)), caller.uid);
+  const members = await loadMembers(ctx);
+  // @mentioned people get their own push (and an inbox entry) instead of the plain one.
+  const mentioned = new Set((Array.isArray(msg.mentions) ? msg.mentions : []).filter(u => typeof u === 'string' && u !== caller.uid).slice(0, 25));
+  let mentionStats = null;
+  if (mentioned.size) {
+    const mEventId = `mention:${msg.id}`;
+    const mDocId = await claimEvent(ctx, mEventId, { type: 'chat-mention', by: caller.uid, room: msg.room, title: room.name });
+    if (mDocId) {
+      mentionStats = await deliver(ctx, {
+        eventDocId: mDocId, eventId: mEventId, category: 'mention', title: room.name, body: 'You were mentioned in a message',
+        link: appUrl(ctx, `${room.path}?m=${encodeURIComponent(msg.id)}`), tag: `mention-${msg.id}`,
+        data: { chatId: msg.room, messageId: msg.id }, recipients: members.filter(p => mentioned.has(p.uid)), urgent: true,
+      });
+    }
+  }
+  const recipients = except(members.filter(p => owners.has(p.uid) && !mentioned.has(p.uid)), caller.uid);
   // Kept simple and private: the chat's name and "New message" — never who wrote it or what it says.
-  return deliver(ctx, {
+  const stats = await deliver(ctx, {
     eventDocId, eventId, category: 'chat', title: room.name, body: 'New message',
     link: appUrl(ctx, room.path), tag: `chat-${msg.room}`,
     data: { chatId: msg.room, messageId: msg.id },
     recipients, devices, inApp: 'none',
   });
+  return mentionStats ? { ...stats, mentions: mentionStats } : stats;
+}
+
+// ── link previews ────────────────────────────────────────────────────────────
+// The sender asks for a preview of the first link in their message. We fetch the page here
+// (never from people's phones), read its title/description/image, and save it on the message,
+// so everyone sees the same card. Re-asking after an edit refreshes or removes it.
+const PREVIEW_TTL = 24 * 3600;
+const MAX_HTML = 200_000;
+const BLOCKED_HOST = /^(localhost|.*\.local|.*\.internal|0\.0\.0\.0|127\.|10\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.|\[)/i;
+
+function metaFrom(html, pageUrl) {
+  const head = html.slice(0, MAX_HTML);
+  const attr = (tag, name) => { const m = new RegExp(`(?:^|\\s)${name}\\s*=\\s*("([^"]*)"|'([^']*)')`, 'i').exec(tag); return m ? (m[2] ?? m[3]) : null; };
+  const meta = {};
+  for (const m of head.matchAll(/<meta\b[^>]*>/gi)) {
+    const key = (attr(m[0], 'property') || attr(m[0], 'name') || '').toLowerCase();
+    const content = attr(m[0], 'content');
+    if (key && content && !(key in meta)) meta[key] = content;
+  }
+  const decode = (s) => String(s || '').replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#0?39;|&apos;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&#(\d+);/g, (_, n) => (Number(n) < 0x110000 ? String.fromCodePoint(Number(n)) : '')).replace(/\s+/g, ' ').trim();
+  const title = decode(meta['og:title'] || meta['twitter:title'] || /<title[^>]*>([^<]*)<\/title>/i.exec(head)?.[1]);
+  const description = decode(meta['og:description'] || meta['twitter:description'] || meta.description);
+  let image = meta['og:image:secure_url'] || meta['og:image'] || meta['twitter:image'] || meta['twitter:image:src'] || '';
+  try { image = image ? new URL(decode(image), pageUrl).href : ''; } catch { image = ''; }
+  if (!image.startsWith('https://')) image = '';                 // no mixed content
+  const site = decode(meta['og:site_name']) || new URL(pageUrl).hostname.replace(/^www\./, '');
+  return { title: clip(title, 140), description: clip(description, 220), image: image.slice(0, 600), site: clip(site, 60) };
+}
+
+export async function fetchPreview(ctx, url) {
+  let u;
+  try { u = new URL(url); } catch { return null; }
+  if (!['http:', 'https:'].includes(u.protocol) || BLOCKED_HOST.test(u.hostname) || (u.port && !['80', '443'].includes(u.port)) || u.username || u.password) return null;
+  const key = `lp:v1:${await hashId(u.href)}`;
+  const kv = cache(ctx);
+  const hit = await kv.get(key);
+  if (hit) return hit.none ? null : hit;
+  let preview = null;
+  try {
+    const res = await ctx.http(u.href, { headers: { 'user-agent': 'Mozilla/5.0 (compatible; ElanLinkPreview/1.0)', accept: 'text/html,application/xhtml+xml' }, redirect: 'follow', signal: AbortSignal.timeout?.(6000) });
+    const type = res.headers.get('content-type') || '';
+    if (res.ok && /text\/html|application\/xhtml/i.test(type)) {
+      // Only the start of the page (where <head> is) is read.
+      const reader = res.body.getReader();
+      const chunks = []; let size = 0;
+      while (size < MAX_HTML) { const { done, value } = await reader.read(); if (done) break; chunks.push(value); size += value.length; }
+      reader.cancel().catch(() => {});
+      const bytes = new Uint8Array(size);
+      let at = 0;
+      for (const c of chunks) { bytes.set(c, at); at += c.length; }
+      const html = new TextDecoder().decode(bytes);
+      const finalUrl = res.url || u.href;
+      const m = metaFrom(html, finalUrl);
+      if (m.title || m.image) preview = { url: u.href, ...m };
+    } else if (res.ok && /^image\//i.test(type) && u.protocol === 'https:') {
+      preview = { url: u.href, title: '', description: '', image: u.href, site: u.hostname.replace(/^www\./, '') };
+      res.body?.cancel?.();
+    }
+  } catch { /* unreachable, slow or blocked: no card */ }
+  await kv.put(key, preview || { none: true }, preview ? PREVIEW_TTL : 3600);
+  return preview;
+}
+
+export async function linkPreview(ctx, caller, { messageId }) {
+  const fs = firestore(ctx);
+  const msg = await fs.get(`messages/${String(messageId || '').slice(0, 128)}`);
+  if (!msg) throw new HttpError(404, 'Message not found.');
+  if (msg.senderId !== caller.uid) throw new HttpError(403, 'Only the sender can add a preview.');
+  const url = findUrls(msg.text)[0] || null;
+  const preview = url ? await fetchPreview(ctx, url) : null;
+  if (!preview && !msg.linkPreview) return { preview: null };
+  await fs.commit([{ merge: `messages/${msg.id}`, data: { linkPreview: preview }, fields: ['linkPreview'] }]);
+  return { preview };
 }
 
 export async function threadReply(ctx, caller, { threadId, replyId }) {
@@ -202,7 +294,9 @@ const ADMIN_EVENTS = {
   'support-request': (d, ctx) => ({ title: 'New Support Request', body: `${clip(d.name, 40) || 'Someone'} sent a message through the contact form.`, link: adminUrl(ctx, '/billing?tab=messages') }),
   'bug-report': (d, ctx) => ({ title: 'New Bug Report', body: `${clip(d.name, 40) || 'A member'} reported: ${clip(d.title, 60)}`, link: appUrl(ctx, '/report') }),
   'feature-suggestion': (d, ctx) => ({ title: 'New Suggestion', body: `${clip(d.name, 40) || 'A member'} suggested: ${clip(d.title, 60)}`, link: appUrl(ctx, '/report') }),
+  absence: (d, ctx) => ({ title: 'Can’t Make It', body: `${clip(d.name, 40) || 'A member'} can’t make ${clip(d.title, 50) || 'class'}${d.when ? ` (${d.when})` : ''}${d.reason ? ` — ${d.reason}` : ''}.`, link: adminUrl(ctx, '/absences') }),
 };
+const REASONS = { sick: 'sick', travel: 'travelling', work: 'work', family: 'family', other: '' };
 
 /** Admin-only: recipients are re-checked against users/{uid}.role at send time. */
 export async function adminEvent(ctx, type, id, data) {
@@ -218,12 +312,18 @@ export async function adminEvent(ctx, type, id, data) {
 
 /** Members tell us about a bug report / suggestion they just filed (verified against the record). */
 export async function memberAdminEvent(ctx, caller, { type, id }) {
-  const col = { 'bug-report': 'bugReports', 'feature-suggestion': 'featureSuggestions' }[type];
+  const col = { 'bug-report': 'bugReports', 'feature-suggestion': 'featureSuggestions', absence: 'absences' }[type];
   if (!col) throw new HttpError(400, 'Unknown event.');
-  const rec = await firestore(ctx).get(`${col}/${String(id || '').slice(0, 128)}`);
+  const rec = await firestore(ctx).get(`${col}/${String(id || '').slice(0, 220)}`);
   if (!rec) throw new HttpError(404, 'Not found.');
   if (rec.authorId !== caller.uid) throw new HttpError(403, 'Not yours.');
   if (Date.now() - ms(rec.createdAt) > RECENT_MS) throw new HttpError(400, 'Too old.');
+  if (type === 'absence') {
+    const cfg = await settings(ctx);
+    const when = rec.classStart ? new Intl.DateTimeFormat('en-US', { timeZone: cfg.studioTimeZone, weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }).format(new Date(ms(rec.classStart))) : '';
+    // The id includes when it was sent, so "can't make it" → "can make it" → "can't" alerts again.
+    return adminEvent(ctx, type, `${rec.id}:${ms(rec.createdAt)}`, { name: rec.authorName, title: rec.eventTitle, when, reason: REASONS[rec.reason] || '' });
+  }
   return adminEvent(ctx, type, rec.id, { name: rec.authorName, title: rec.title });
 }
 

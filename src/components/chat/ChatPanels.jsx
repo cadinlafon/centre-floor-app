@@ -9,22 +9,28 @@ import {
   addSharedItem, addThreadReply, deleteSharedItem, deleteThread, deleteThreadReply, setThreadHidden, unpinFromBoard,
 } from '../../lib/chatPanels';
 import { announce } from '../../lib/notify';
+import { MessageText } from './MessageText';
+
+const NO_HANDLES = new Set();
 
 // The class chat's toolbar (Board · Shared · Threads) and the panels it opens.
 
 const slideIn = keyframes`from{transform:translateX(100%);}to{transform:none;}`;
 const fade = keyframes`from{opacity:0;}to{opacity:1;}`;
 
-// Sits in the chat's pinned header, right under the search bar.
+// Sits in the chat's pinned header, to the left of the search bar. Small: icon + short label,
+// icon only on narrow phones.
 const Bar = styled.div`
-  display: flex; gap: 0.2rem; padding: 0.25rem;
+  display: flex; gap: 0.1rem; padding: 0.15rem; flex-shrink: 0;
   background: var(--bg-card); border: 1.5px solid var(--border); border-radius: 999px;
 `;
 const BarBtn = styled.button`
-  position: relative; flex: 1; justify-content: center; border: none; background: transparent; color: var(--text-primary); border-radius: 999px;
-  padding: 0.4rem 0.7rem; font-size: 0.78rem; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; gap: 0.3rem;
+  position: relative; justify-content: center; border: none; background: transparent; color: var(--text-primary); border-radius: 999px;
+  padding: 0.28rem 0.5rem; font-size: 0.7rem; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; gap: 0.2rem; min-height: 28px;
   &:hover { background: var(--bg-secondary); transform: none; box-shadow: none; }
-  .dot { position: absolute; top: 3px; right: 5px; width: 8px; height: 8px; border-radius: 50%; background: #dc2626; border: 1.5px solid var(--bg-card); }
+  .ico { font-size: 0.85rem; line-height: 1; }
+  .dot { position: absolute; top: 2px; right: 3px; width: 7px; height: 7px; border-radius: 50%; background: #dc2626; border: 1.5px solid var(--bg-card); }
+  @media (max-width: 520px) { padding: 0.28rem 0.45rem; .lbl { display: none; } }
 `;
 
 export function ChatToolbar({ onOpen, dots = {} }) {
@@ -32,8 +38,8 @@ export function ChatToolbar({ onOpen, dots = {} }) {
   return (
     <Bar role="toolbar" aria-label="Chat tools">
       {items.map(([id, icon, label]) => (
-        <BarBtn key={id} type="button" onClick={() => onOpen(id)} aria-label={dots[id] ? `${label} (new)` : label}>
-          <span aria-hidden="true">{icon}</span>{label}{dots[id] && <span className="dot" aria-hidden="true" />}
+        <BarBtn key={id} type="button" onClick={() => onOpen(id)} aria-label={dots[id] ? `${label} (new)` : label} title={label}>
+          <span className="ico" aria-hidden="true">{icon}</span><span className="lbl">{label}</span>{dots[id] && <span className="dot" aria-hidden="true" />}
         </BarBtn>
       ))}
     </Bar>
@@ -115,7 +121,7 @@ export function BoardPanel({ messages, isAdmin, onClose, onShowInChat, focusId }
               ? (href ? <img key={i} src={href} alt={a.name} style={{ maxWidth: '100%', borderRadius: 10, display: 'block', marginBottom: '.35rem' }} /> : <div key={i} className="meta">🖼️ Loading image…</div>)
               : <a key={i} href={href} target="_blank" rel="noreferrer" style={{ display: 'block', fontSize: '.85rem', marginBottom: '.3rem', color: 'var(--amber)' }}>📎 {a.name}</a>;
           })}
-          {m.text && <div className="text">{m.text}</div>}
+          {m.text && <div className="text"><MessageText text={m.text} handles={NO_HANDLES} /></div>}
           <div className="meta">Pinned by {m.pinnedByName || 'an admin'}{m.pinnedAt ? ` · ${when(m.pinnedAt)}` : ''}</div>
           <div className="row">
             <Small type="button" onClick={() => onShowInChat(m.id)}>Show in chat</Small>
@@ -154,14 +160,14 @@ function ThreadView({ thread, user, isAdmin, onBack, onClose }) {
       )}>
       <Item style={{ borderColor: 'var(--amber)' }}>
         <div className="who"><b>{thread.rootSenderName}</b>{thread.hidden && <Pill>Hidden</Pill>}</div>
-        <div className="text">{thread.rootText || '—'}</div>
+        <div className="text">{thread.rootText ? <MessageText text={thread.rootText} handles={NO_HANDLES} /> : '—'}</div>
         <div className="meta">{thread.replyCount || 0} repl{thread.replyCount === 1 ? 'y' : 'ies'} · started by {thread.createdByName}</div>
       </Item>
       {replies.length === 0 && <Empty>No replies yet — start the conversation.</Empty>}
       {replies.map(r => (
         <Item key={r.id}>
           <div className="who"><b>{r.senderName}</b> · {when(r.createdAt)}</div>
-          <div className="text">{r.text}</div>
+          <div className="text"><MessageText text={r.text} handles={NO_HANDLES} /></div>
           {(isAdmin || r.senderId === user.uid) && <div className="row"><Small type="button" $danger onClick={() => { if (window.confirm('Delete this reply?')) deleteThreadReply(thread.id, r.id); }}>Delete</Small></div>}
         </Item>
       ))}

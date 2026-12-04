@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import styled, { css, keyframes } from 'styled-components';
 import {
-  addDoc, collection, deleteDoc, doc, onSnapshot, orderBy, query,
+  addDoc, collection, deleteDoc, doc, getDocs, onSnapshot, orderBy, query,
   serverTimestamp, setDoc, updateDoc, where,
 } from 'firebase/firestore';
 import { db } from '../lib/firebase';
@@ -11,7 +11,10 @@ import { useKeyboardOpen } from '../hooks/useKeyboardOpen';
 import { COMMON_EMOJIS, QUICK_REACTIONS } from '../data/commonEmojis';
 import { addReaction, removeReaction } from '../lib/chat';
 import { ensureThread, pinToBoard, unpinFromBoard } from '../lib/chatPanels';
-import { announce } from '../lib/notify';
+import { announce, callNotify } from '../lib/notify';
+import { MessageText, LinkCard } from './chat/MessageText';
+import { useDirectory, usePresence } from '../lib/chatPeople';
+import { findUrls, mentionedHandles } from '../features/chat/text';
 import { BoardPanel, ChatToolbar, SharedPanel, ThreadsPanel } from './chat/ChatPanels';
 import { useShared, useThreads } from '../hooks/useChatPanels';
 import { callMedia, uploadChatFile } from '../lib/media';
@@ -24,14 +27,29 @@ import { getChatReadAt, getPanelSeenAt, setChatReadAt, setPanelSeenAt, subscribe
 const Page = styled.div`height:calc(100vh - var(--topbar-height) - ${p=>p.$keyboardOpen?'0px':'var(--bottomnav-height)'}); height:calc(var(--vl-height, 100dvh) - var(--topbar-height) - ${p=>p.$keyboardOpen?'0px':'var(--bottomnav-height)'}); display:flex; flex-direction:column; overflow:hidden; overflow:clip; position:relative;`;
 // Title banner + search + Board/Shared/Threads, frozen under the app's top bar even if the page scrolls.
 const Pinned = styled.div`position:sticky; top:var(--topbar-height); z-index:150; flex-shrink:0; background:var(--bg-card); box-shadow:0 4px 12px -8px var(--shadow);`;
-const ToolRow = styled.div`padding:0 1rem .5rem; background:var(--bg-secondary); border-bottom:1px solid var(--border);`;
-const Header = styled.div`padding:.75rem 1.25rem .6rem; border-bottom:1.5px solid var(--border); background:var(--bg-card); flex-shrink:0;`;
+// Board · Shared · Threads on the left, search on the right — one row.
+const ToolRow = styled.div`display:flex;align-items:center;gap:.5rem;padding:.45rem .75rem;background:var(--bg-secondary);border-bottom:1px solid var(--border);
+  input{flex:1;min-width:0;padding:.4rem .75rem;border:1.5px solid var(--border);border-radius:20px;font-size:.84rem;background:var(--bg-card);color:var(--text-primary);box-sizing:border-box;&:focus{outline:none;border-color:var(--amber);}}`;
+const TitleBtn = styled.button`border:none;background:none;padding:.15rem .3rem .15rem 0;margin:0;text-align:left;cursor:pointer;color:inherit;font:inherit;border-radius:10px;min-width:0;&:hover{transform:none;box-shadow:none;}&:focus-visible{outline:2px solid var(--amber);outline-offset:2px;}`;
+const Caret = styled.span`display:inline-block;font-size:.8rem;margin-left:.25rem;color:var(--text-muted);transition:transform .18s;transform:${p=>p.$open?'rotate(180deg)':'none'};`;
+const Backdrop = styled.div`position:fixed;inset:0;z-index:160;`;
+const People = styled.div`position:absolute;top:calc(100% - .3rem);left:.75rem;z-index:170;width:min(380px,calc(100% - 1.5rem));max-height:min(62vh,520px);display:flex;flex-direction:column;background:var(--bg-card);border:1.5px solid var(--border);border-radius:16px;box-shadow:var(--shadow-lg);overflow:hidden;animation:${keyframes`from{opacity:0;transform:translateY(-6px);}to{opacity:1;transform:none;}`} .16s ease-out;
+  .top{padding:.7rem .85rem .5rem;border-bottom:1px solid var(--border);} .top b{font-size:.88rem;color:var(--text-primary);} .top small{display:block;font-size:.72rem;color:var(--text-muted);margin:.1rem 0 .45rem;}
+  .top input{width:100%;box-sizing:border-box;padding:.4rem .65rem;border:1.5px solid var(--border);border-radius:10px;font-size:.84rem;background:var(--bg-secondary);color:var(--text-primary);}
+  ul{list-style:none;margin:0;padding:.3rem;overflow-y:auto;} .none{padding:1rem;text-align:center;font-size:.82rem;color:var(--text-muted);}`;
+const Person = styled.button`width:100%;display:flex;align-items:center;gap:.6rem;border:none;background:transparent;border-radius:10px;padding:.45rem .55rem;cursor:pointer;text-align:left;color:var(--text-primary);&:hover{background:var(--bg-secondary);transform:none;box-shadow:none;}
+  .n{flex:1;min-width:0;display:flex;flex-direction:column;} .n b{font-size:.86rem;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;} .n span{font-size:.74rem;color:var(--text-muted);}
+  .tag{font-size:.58rem;font-weight:800;letter-spacing:.05em;text-transform:uppercase;background:var(--warning-bg);color:var(--warning);border-radius:999px;padding:.08rem .4rem;}
+  .act{font-size:.7rem;color:var(--amber);font-weight:700;opacity:0;} &:hover .act,&:focus-visible .act{opacity:1;}`;
+const Dot = styled.span`width:10px;height:10px;border-radius:50%;flex-shrink:0;background:${p=>p.$on?'#22c55e':'#fff'};border:1.5px solid ${p=>p.$on?'#16a34a':'var(--border)'};box-shadow:${p=>p.$on?'0 0 0 3px rgba(34,197,94,.18)':'none'};`;
+const Suggest = styled.div`position:absolute;bottom:100%;left:.75rem;right:.75rem;max-width:380px;margin-bottom:.3rem;background:var(--bg-card);border:1.5px solid var(--border);border-radius:14px;box-shadow:var(--shadow-lg);padding:.3rem;z-index:215;`;
+const SeenBtn = styled.button`display:inline-flex;align-items:center;gap:.2rem;border:none;background:none;padding:0 .1rem;cursor:pointer;color:var(--text-muted);font-size:.65rem;line-height:1;svg{width:12px;height:12px;}&:hover{color:var(--brown-dark);transform:none;box-shadow:none;}`;
+const Header = styled.div`position:relative;padding:.75rem 1.25rem .6rem; border-bottom:1.5px solid var(--border); background:var(--bg-card); flex-shrink:0;`;
 const HeaderRow = styled.div`display:flex; align-items:center; justify-content:space-between; gap:.75rem;`;
 const HeaderTitle = styled.h2`font-family:Georgia,serif;font-size:1.1rem;color:var(--brown-dark);margin:0;`;
 const HeaderSub = styled.p`font-size:.75rem;color:var(--text-muted);margin:0;`;
 const HeaderActions = styled.div`display:flex;gap:.35rem;`;
 const IconBtn = styled.button`border:1px solid var(--border);background:var(--bg-secondary);border-radius:10px;width:38px;height:38px;cursor:pointer;color:var(--text-primary);`;
-const SearchBar = styled.div`padding:.5rem 1rem;background:var(--bg-secondary);input{width:100%;padding:.45rem .75rem;border:1.5px solid var(--border);border-radius:20px;font-size:.875rem;background:var(--bg-card);color:var(--text-primary);box-sizing:border-box;&:focus{outline:none;border-color:var(--amber);}}`;
 // The toolbar floats over the top-right of the message list.
 const MessagesArea = styled.div`position:relative;flex:1;min-height:0;display:flex;flex-direction:column;`;
 const SystemLine = styled.button`align-self:center;display:inline-flex;align-items:center;gap:.35rem;margin:.35rem auto;border:1px solid var(--border);background:var(--bg-secondary);color:var(--text-secondary);border-radius:999px;padding:.3rem .8rem;font-size:.72rem;font-weight:600;cursor:pointer;&:hover{border-color:var(--amber);color:var(--brown-dark);transform:none;box-shadow:none;}`;
@@ -83,6 +101,7 @@ const msOf=(ts)=>toDate(ts)?.getTime()??Date.now();
 function formatTime(ts){const d=toDate(ts);return d?d.toLocaleTimeString([],{hour:'numeric',minute:'2-digit'}):'';}
 function formatSize(b){return b>=1048576?`${(b/1048576).toFixed(1)} MB`:`${Math.max(1,Math.round(b/1024))} KB`;}
 function initials(name){return name?.[0]?.toUpperCase()||'?';}
+const EyeIcon=()=><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M1.5 12S5.5 4.5 12 4.5 22.5 12 22.5 12 18.5 19.5 12 19.5 1.5 12 1.5 12Z"/><circle cx="12" cy="12" r="3"/></svg>;
 function dateLabel(ts){const d=toDate(ts);if(!d)return '';const now=new Date();const y=new Date(now);y.setDate(now.getDate()-1);if(d.toDateString()===now.toDateString())return 'Today';if(d.toDateString()===y.toDateString())return 'Yesterday';return d.toLocaleDateString([], {month:'short',day:'numeric',year:d.getFullYear()!==now.getFullYear()?'numeric':undefined});}
 
 export default function ChatRoom({room,icon,title,subtitleSuffix='',userProfile,hasAccess=true,noAccessTitle,noAccessBody}){
@@ -91,7 +110,9 @@ export default function ChatRoom({room,icon,title,subtitleSuffix='',userProfile,
   const [emojiOpen,setEmojiOpen]=useState(false); const [menu,setMenu]=useState(null);
   const [panel,setPanel]=useState(null); const [threadId,setThreadId]=useState(null); const [boardFocus,setBoardFocus]=useState(null); const [,bumpSeen]=useState(0);
   const [reactions,setReactions]=useState([]); const [attachments,setAttachments]=useState([]); const [uploading,setUploading]=useState(false);
-  const [showInfo,setShowInfo]=useState(false); const [typing,setTyping]=useState([]); const [readIds,setReadIds]=useState(new Set());
+  const [showInfo,setShowInfo]=useState(false); const [typing,setTyping]=useState([]);
+  const [peopleOpen,setPeopleOpen]=useState(false); const [peopleFilter,setPeopleFilter]=useState(''); const [mention,setMention]=useState(null); const [mentionIdx,setMentionIdx]=useState(0);
+  const [readPos,setReadPos]=useState({}); const [legacyReads,setLegacyReads]=useState([]); const [seenFor,setSeenFor]=useState(null); const lastReadWrite=useRef(0); const textRef=useRef(null);
   const [fileUrls,setFileUrls]=useState({}); const isAdmin=['admin','superadmin'].includes(userProfile?.role);
   const location=useLocation(); const targetId=new URLSearchParams(location.search).get('m'); const threadParam=new URLSearchParams(location.search).get('thread');
   const [initialIds,setInitialIds]=useState(null); const [unreadMark,setUnreadMark]=useState(null); const [flashId,setFlashId]=useState(null);
@@ -118,7 +139,26 @@ export default function ChatRoom({room,icon,title,subtitleSuffix='',userProfile,
   },[hasAccess,room,myUid]);
   useEffect(()=>{if(!hasAccess)return;const q=query(collection(db,'messageReactions'),where('room','==',room));return onSnapshot(q,s=>setReactions(s.docs.map(d=>({id:d.id,...d.data()}))),e=>console.error('Reactions listener failed',e));},[hasAccess,room]);
   useEffect(()=>{if(!hasAccess)return;const q=query(collection(db,'chatTyping'),where('room','==',room));return onSnapshot(q,s=>setTyping(s.docs.map(d=>d.data()).filter(x=>x.userId!==myUid&&x.expiresAt?.toMillis?.()>Date.now())),e=>console.error('Typing listener failed',e));},[hasAccess,room,myUid]);
-  useEffect(()=>{if(!hasAccess)return;const q=query(collection(db,'messageReads'),where('room','==',room),where('userId','==',myUid));return onSnapshot(q,s=>setReadIds(new Set(s.docs.map(d=>d.data().messageId))),e=>console.error('Read listener failed',e));},[hasAccess,room,myUid]);
+  // How far everyone has read (chatReads), plus the older per-message receipts (messageReads), read once.
+  useEffect(()=>{if(!hasAccess)return;const q=query(collection(db,'chatReads'),where('room','==',room));return onSnapshot(q,s=>setReadPos(Object.fromEntries(s.docs.map(d=>[d.data().userId,d.data().readTo||0]))),e=>console.error('Reads listener failed',e));},[hasAccess,room]);
+  useEffect(()=>{if(!hasAccess)return;getDocs(query(collection(db,'messageReads'),where('room','==',room))).then(s=>setLegacyReads(s.docs.map(d=>d.data()))).catch(()=>{});},[hasAccess,room]);
+  const {members}=useDirectory(hasAccess); const presence=usePresence(hasAccess);
+  const byHandle=useMemo(()=>new Map(members.map(m=>[m.handle,m])),[members]);
+  const handleSet=useMemo(()=>new Set(members.map(m=>m.handle)),[members]);
+  const nameOf=useMemo(()=>Object.fromEntries(members.map(m=>[m.uid,m.name])),[members]);
+  const myHandle=members.find(m=>m.uid===myUid)?.handle;
+  const positions=useMemo(()=>{
+    const created=Object.fromEntries(messages.map(m=>[m.id,toDate(m.createdAt)?.getTime()||0]));
+    const pos={};
+    for(const r of legacyReads){const t=created[r.messageId];if(t&&r.userId)pos[r.userId]=Math.max(pos[r.userId]||0,t);}
+    for(const [u,t] of Object.entries(readPos))pos[u]=Math.max(pos[u]||0,t);
+    return pos;
+  },[messages,legacyReads,readPos]);
+  // Who has seen a message: everyone (except whoever sent it) who has read up to it.
+  const readersOf=(m)=>{const t=toDate(m.createdAt)?.getTime();if(!t)return[];return Object.entries(positions).filter(([u,p])=>u!==m.senderId&&p>=t&&(!members.length||nameOf[u])).map(([u])=>u);};
+  const people=useMemo(()=>{const f=peopleFilter.trim().toLowerCase().replace(/^@/,'');return members.filter(p=>!f||p.name.toLowerCase().includes(f)||p.handle.includes(f)).sort((a,b)=>Number(presence.isActive(b.uid))-Number(presence.isActive(a.uid))||a.name.localeCompare(b.name));},[members,peopleFilter,presence]);
+  const activeCount=members.filter(p=>presence.isActive(p.uid)).length;
+  const suggestions=mention?members.filter(p=>p.uid!==myUid&&(p.handle.startsWith(mention.q)||p.name.toLowerCase().split(/\s+/).some(w=>w.startsWith(mention.q)))).slice(0,6):[];
   const threads=useThreads(room,isAdmin,hasAccess); const shared=useShared(room,hasAccess);
   useEffect(()=>subscribeReadState(()=>bumpSeen(n=>n+1)),[]);
   useEffect(()=>{if(isKeyboardVisible)setTimeout(()=>bottomRef.current?.scrollIntoView({behavior:'smooth'}),100);},[isKeyboardVisible]);
@@ -157,7 +197,14 @@ export default function ChatRoom({room,icon,title,subtitleSuffix='',userProfile,
     window.addEventListener('keydown',onKey);return()=>window.removeEventListener('keydown',onKey);
   },[menu]);
   useEffect(()=>()=>{if(press.current)clearTimeout(press.current.timer);},[]);
-  useEffect(()=>{if(!messages.length)return;const last=messages[messages.length-1];if(last.senderId===myUid)return;setDoc(doc(db,'messageReads',`${last.id}_${myUid}`),{room,messageId:last.id,userId:myUid,readAt:serverTimestamp()},{merge:true}).catch(()=>{});},[messages,myUid,room]);
+  // Read position for the 👁 counts: the newest message on screen (only ever moves forward).
+  useEffect(()=>{
+    if(!hasAccess||!myUid)return;
+    const latest=messages.reduce((m,x)=>Math.max(m,toDate(x.createdAt)?.getTime()||0),0);
+    const write=()=>{if(document.hidden||!latest||latest<=Math.max(lastReadWrite.current,readPos[myUid]||0))return;lastReadWrite.current=latest;setDoc(doc(db,'chatReads',`${room}_${myUid}`),{room,userId:myUid,readTo:latest,at:serverTimestamp()}).catch(()=>{});};
+    write();document.addEventListener('visibilitychange',write);
+    return()=>document.removeEventListener('visibilitychange',write);
+  },[messages,myUid,room,hasAccess,readPos]);
 
   // Files live in a private bucket, so each B2 attachment needs a short-lived signed link.
   useEffect(()=>{
@@ -195,8 +242,13 @@ export default function ChatRoom({room,icon,title,subtitleSuffix='',userProfile,
   }
 
   async function handleSend(){const trimmed=text.trim();if((!trimmed&&!attachments.length)||sending)return;setSending(true);setStatus('Sending…');const draftAttachments=attachments;setText('');setAttachments([]);await setTypingState(false);
-    try{const sent=await addDoc(collection(db,'messages'),{room,text:trimmed,senderId:myUid,senderName:userProfile?.name||'Student',edited:false,createdAt:serverTimestamp(),attachments:draftAttachments});announce('/chat-message',{messageId:sent.id});setStatus('Sent ✓');setTimeout(()=>setStatus(''),1800);}catch(e){console.error(e);setText(trimmed);setAttachments(draftAttachments);setStatus('Not sent — try again');}finally{setSending(false);}}
-  async function handleEdit(msg){const trimmed=editText.trim();if(!trimmed)return;try{await updateDoc(doc(db,'messages',msg.id),{text:trimmed,edited:true,editedAt:serverTimestamp()});setEditingId(null);}catch(e){console.error(e);}}
+    const mentions=[...new Set(mentionedHandles(trimmed).map(h=>byHandle.get(h)?.uid).filter(u=>u&&u!==myUid))].slice(0,25);setMention(null);
+    try{const sent=await addDoc(collection(db,'messages'),{room,text:trimmed,senderId:myUid,senderName:userProfile?.name||'Student',edited:false,createdAt:serverTimestamp(),attachments:draftAttachments,...(mentions.length?{mentions}:{})});announce('/chat-message',{messageId:sent.id});if(findUrls(trimmed).length)callNotify('/link-preview',{messageId:sent.id}).catch(()=>{});setStatus('Sent ✓');setTimeout(()=>setStatus(''),1800);}catch(e){console.error(e);setText(trimmed);setAttachments(draftAttachments);setStatus('Not sent — try again');}finally{setSending(false);}}
+  async function handleEdit(msg){const trimmed=editText.trim();if(!trimmed)return;try{await updateDoc(doc(db,'messages',msg.id),{text:trimmed,edited:true,editedAt:serverTimestamp()});setEditingId(null);if(findUrls(trimmed)[0]!==msg.linkPreview?.url&&(findUrls(trimmed).length||msg.linkPreview))callNotify('/link-preview',{messageId:msg.id}).catch(()=>{});}catch(e){console.error(e);}}
+  // @mentions: typing "@jo" offers people; picking one writes their @handle.
+  function onType(e){const v=e.target.value;setText(v);setTypingState(Boolean(v.trim()));const caret=e.target.selectionStart??v.length;const m=/(^|\s)@([a-z0-9._]{0,24})$/i.exec(v.slice(0,caret));setMention(m?{q:m[2].toLowerCase(),start:caret-m[2].length-1}:null);setMentionIdx(0);}
+  function pickMention(p){const caret=textRef.current?.selectionStart??text.length;const start=mention?mention.start:caret;const next=`${text.slice(0,start)}@${p.handle} ${text.slice(caret)}`;const pos=start+p.handle.length+2;setText(next);setMention(null);requestAnimationFrame(()=>{textRef.current?.focus();textRef.current?.setSelectionRange(pos,pos);});}
+  function mentionFromList(p){setText(t=>`${t}${t&&!/\s$/.test(t)?' ':''}@${p.handle} `);setPeopleOpen(false);setTimeout(()=>textRef.current?.focus(),60);}
   async function deleteMessage(msg){if(!confirm('Delete this message?'))return;try{await deleteDoc(doc(db,'messages',msg.id));}catch(e){console.error(e);}}
   async function toggleReaction(msg,emoji){const own=reactionMap[msg.id]?.find(r=>r.userId===myUid);if(own?.emoji===emoji){await removeReaction(msg.id,myUid);}else{if(own)await removeReaction(msg.id,myUid);await addReaction({room,messageId:msg.id,uid:myUid,userName:userProfile?.name,emoji});}}
   async function togglePin(msg){if(!isAdmin)return;try{if(msg.pinned)await unpinFromBoard(msg);else await pinToBoard({...msg,room},{uid:myUid,name:userProfile?.name});}catch(e){console.error(e);setStatus("Couldn't update the board");}}
@@ -235,9 +287,14 @@ export default function ChatRoom({room,icon,title,subtitleSuffix='',userProfile,
 
   return <Page $keyboardOpen={isKeyboardVisible}>
     <Pinned>
-    <Header><HeaderRow><div><HeaderTitle>{icon} {title}</HeaderTitle><HeaderSub>{subtitleSuffix?`${subtitleSuffix} · `:''}{messages.length} messages{typing.length?` · ${typing.map(x=>x.userName).join(', ')} typing…`:''}</HeaderSub></div><HeaderActions><IconBtn onClick={()=>setShowInfo(true)} title="Conversation details" aria-label="Conversation details">ⓘ</IconBtn></HeaderActions></HeaderRow></Header>
-    <SearchBar><input placeholder="🔍 Search messages…" value={search} onChange={e=>setSearch(e.target.value)}/></SearchBar>
-    <ToolRow><ChatToolbar onOpen={name=>openPanel(name)} dots={dots}/></ToolRow>
+    <Header><HeaderRow><TitleBtn type="button" onClick={()=>setPeopleOpen(o=>!o)} aria-expanded={peopleOpen} aria-haspopup="true" title="Who's in this chat"><HeaderTitle>{icon} {title}<Caret $open={peopleOpen} aria-hidden="true">▾</Caret></HeaderTitle><HeaderSub>{subtitleSuffix?`${subtitleSuffix} · `:''}{messages.length} messages{activeCount?` · ${activeCount} active now`:''}{typing.length?` · ${typing.map(x=>x.userName).join(', ')} typing…`:''}</HeaderSub></TitleBtn><HeaderActions><IconBtn onClick={()=>setShowInfo(true)} title="Conversation details" aria-label="Conversation details">ⓘ</IconBtn></HeaderActions></HeaderRow>
+    {peopleOpen&&<><Backdrop onClick={()=>setPeopleOpen(false)}/><People role="dialog" aria-label="People in this chat">
+      <div className="top"><b>Everyone · {members.length}</b><small><Dot $on style={{display:'inline-block',width:8,height:8,marginRight:4,verticalAlign:'middle'}}/>{activeCount} active now · tap someone to @mention them</small><input placeholder="Find someone…" value={peopleFilter} onChange={e=>setPeopleFilter(e.target.value)} aria-label="Find someone"/></div>
+      <ul>{people.map(p=><li key={p.uid}><Person type="button" onClick={()=>mentionFromList(p)} disabled={p.uid===myUid} title={presence.isActive(p.uid)?'Active now':'Not active'}><Dot $on={presence.isActive(p.uid)} aria-label={presence.isActive(p.uid)?'Active':'Not active'}/><span className="n"><b>{p.name}{p.uid===myUid?' (you)':''}</b><span>@{p.handle}</span></span>{p.isAdmin&&<span className="tag">Admin</span>}{p.uid!==myUid&&<span className="act">@ Mention</span>}</Person></li>)}</ul>
+      {!people.length&&<div className="none">{members.length?'Nobody matches.':'Loading…'}</div>}
+    </People></>}</Header>
+    <ToolRow><ChatToolbar onOpen={name=>openPanel(name)} dots={dots}/><input placeholder="🔍 Search messages…" aria-label="Search messages" value={search} onChange={e=>setSearch(e.target.value)}/></ToolRow>
+
     </Pinned>
     <MessagesArea>
     <Messages>
@@ -250,8 +307,8 @@ export default function ChatRoom({room,icon,title,subtitleSuffix='',userProfile,
           <BubbleContent>
             {!mine&&<BubbleName>{msg.senderName}</BubbleName>}
             {msg.replyTo&&<ReplyPreview onClick={()=>document.getElementById(`message-${msg.replyTo.messageId}`)?.scrollIntoView({behavior:'smooth',block:'center'})}>↩️ {msg.replyTo.senderName}: {msg.replyTo.text}</ReplyPreview>}
-            {editingId===msg.id?<div style={{display:'flex',gap:'.35rem'}}><input value={editText} onChange={e=>setEditText(e.target.value)} autoFocus style={{flex:1,padding:'.5rem',borderRadius:8,border:'1.5px solid var(--amber)'}}/><MiniBtn onClick={()=>handleEdit(msg)}>Save</MiniBtn><MiniBtn onClick={()=>setEditingId(null)}>✕</MiniBtn></div>:<BubbleText $mine={mine} $flash={flashId===msg.id} id={`message-${msg.id}`} onPointerDown={e=>startPress(e,msg)} onPointerMove={movePress} onPointerUp={cancelPress} onPointerLeave={cancelPress} onPointerCancel={cancelPress} onContextMenu={e=>{e.preventDefault();cancelPress();setMenu(msg);}}>{msg.attachments?.map((a,j)=>{const href=a.key?fileUrls[a.key]:a.url;const image=isImageUpload(a.name,a.type);return image?(href?<a key={j} href={href} target="_blank" rel="noreferrer"><img src={href} alt={a.name} style={{maxWidth:'100%',maxHeight:260,borderRadius:10,display:'block',marginBottom:'.35rem'}}/></a>:<Attachment key={j} as="div">🖼️ <span>Loading image…</span></Attachment>):<Attachment key={j} href={href} target="_blank" rel="noreferrer" download={a.name} aria-disabled={!href}>📎 <span>{a.name}{a.size?` · ${formatSize(a.size)}`:''}</span></Attachment>;})}{msg.text}</BubbleText>}
-            <Meta $mine={mine}><MetaText>{formatTime(msg.createdAt)}</MetaText>{msg.edited&&<Edited>(edited)</Edited>}{mine&&<MetaText>{readIds.has(msg.id)?'✓✓ Read':'✓ Sent'}</MetaText>}{msg.pinned&&<MetaText>📌</MetaText>}</Meta>
+            {editingId===msg.id?<div style={{display:'flex',gap:'.35rem'}}><input value={editText} onChange={e=>setEditText(e.target.value)} autoFocus style={{flex:1,padding:'.5rem',borderRadius:8,border:'1.5px solid var(--amber)'}}/><MiniBtn onClick={()=>handleEdit(msg)}>Save</MiniBtn><MiniBtn onClick={()=>setEditingId(null)}>✕</MiniBtn></div>:<BubbleText $mine={mine} $flash={flashId===msg.id} id={`message-${msg.id}`} onPointerDown={e=>startPress(e,msg)} onPointerMove={movePress} onPointerUp={cancelPress} onPointerLeave={cancelPress} onPointerCancel={cancelPress} onContextMenu={e=>{e.preventDefault();cancelPress();setMenu(msg);}}>{msg.attachments?.map((a,j)=>{const href=a.key?fileUrls[a.key]:a.url;const image=isImageUpload(a.name,a.type);return image?(href?<a key={j} href={href} target="_blank" rel="noreferrer"><img src={href} alt={a.name} style={{maxWidth:'100%',maxHeight:260,borderRadius:10,display:'block',marginBottom:'.35rem'}}/></a>:<Attachment key={j} as="div">🖼️ <span>Loading image…</span></Attachment>):<Attachment key={j} href={href} target="_blank" rel="noreferrer" download={a.name} aria-disabled={!href}>📎 <span>{a.name}{a.size?` · ${formatSize(a.size)}`:''}</span></Attachment>;})}<MessageText text={msg.text} handles={handleSet} myHandle={myHandle} mine={mine}/>{msg.linkPreview&&<LinkCard preview={msg.linkPreview} mine={mine}/>}</BubbleText>}
+            <Meta $mine={mine}><MetaText>{formatTime(msg.createdAt)}</MetaText>{msg.edited&&<Edited>(edited)</Edited>}{msg.createdAt&&(()=>{const n=readersOf(msg).length;return <SeenBtn type="button" onClick={()=>setSeenFor(msg)} title={`Seen by ${n}`} aria-label={`Seen by ${n}`}><EyeIcon/>{n}</SeenBtn>;})()}{msg.pinned&&<MetaText>📌</MetaText>}</Meta>
             {grouped.length>0&&<Reactions $mine={mine}>{grouped.map(r=><Reaction key={r.emoji} $active={r.active} onClick={()=>toggleReaction(msg,r.emoji)}>{r.emoji} {r.count}</Reaction>)}</Reactions>}
           </BubbleContent>
         </Bubble>}
@@ -280,12 +337,14 @@ export default function ChatRoom({room,icon,title,subtitleSuffix='',userProfile,
     <ComposerWrap $keyboardOpen={isKeyboardVisible}>
       {attachments.length>0&&<div style={{padding:'.35rem 1rem',display:'flex',gap:'.35rem',overflowX:'auto'}}>{attachments.map((a,i)=><FileRow key={i}><span>📎 {a.name}</span><MiniBtn onClick={()=>setAttachments(x=>x.filter((_,j)=>j!==i))}>✕</MiniBtn></FileRow>)}</div>}
       {emojiOpen&&<Picker><Quick>{QUICK_REACTIONS.map(e=><EmojiBtn key={e} onClick={()=>addEmoji(e)}>{e}</EmojiBtn>)}</Quick><EmojiGrid>{COMMON_EMOJIS.map((e,i)=><EmojiBtn key={`${e}-${i}`} onClick={()=>addEmoji(e)}>{e}</EmojiBtn>)}</EmojiGrid></Picker>}
+      {suggestions.length>0&&<Suggest role="listbox" aria-label="Mention someone">{suggestions.map((p,i)=><Person key={p.uid} type="button" role="option" aria-selected={i===mentionIdx} style={i===mentionIdx?{background:'var(--bg-secondary)'}:undefined} onMouseDown={e=>e.preventDefault()} onClick={()=>pickMention(p)}><Dot $on={presence.isActive(p.uid)}/><span className="n"><b>{p.name}</b><span>@{p.handle}</span></span></Person>)}</Suggest>}
       {!isAdmin&&<Hint>📎 You can share files here. Photos can only be sent by admins.</Hint>}
       <Status>{status}</Status>
-      <Composer><ToolBtn onClick={()=>setEmojiOpen(x=>!x)} title="Emoji">😊</ToolBtn><ToolBtn onClick={()=>fileInput.current?.click()} title={isAdmin?'Attach files or photos':'Attach a file'} disabled={uploading}>📎</ToolBtn><input ref={fileInput} type="file" multiple hidden onChange={attachFiles} accept={isAdmin?undefined:'.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv,.zip,.mp3,.m4a,.wav,.mp4,.mov'}/><TextArea placeholder="Message all students…" value={text} rows={1} onChange={e=>{setText(e.target.value);setTypingState(Boolean(e.target.value.trim()));}} onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();handleSend();}}}/><SendBtn onClick={handleSend} disabled={(!text.trim()&&!attachments.length)||sending}>➤</SendBtn></Composer>
+      <Composer><ToolBtn onClick={()=>setEmojiOpen(x=>!x)} title="Emoji">😊</ToolBtn><ToolBtn onClick={()=>fileInput.current?.click()} title={isAdmin?'Attach files or photos':'Attach a file'} disabled={uploading}>📎</ToolBtn><input ref={fileInput} type="file" multiple hidden onChange={attachFiles} accept={isAdmin?undefined:'.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv,.zip,.mp3,.m4a,.wav,.mp4,.mov'}/><TextArea ref={textRef} placeholder="Message everyone · @ to mention" value={text} rows={1} onChange={onType} onBlur={()=>setTimeout(()=>setMention(null),150)} onKeyDown={e=>{if(suggestions.length){if(e.key==='ArrowDown'){e.preventDefault();setMentionIdx(i=>(i+1)%suggestions.length);return;}if(e.key==='ArrowUp'){e.preventDefault();setMentionIdx(i=>(i-1+suggestions.length)%suggestions.length);return;}if(e.key==='Enter'||e.key==='Tab'){e.preventDefault();pickMention(suggestions[Math.min(mentionIdx,suggestions.length-1)]);return;}if(e.key==='Escape'){setMention(null);return;}}if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();handleSend();}}}/><SendBtn onClick={handleSend} disabled={(!text.trim()&&!attachments.length)||sending}>➤</SendBtn></Composer>
     </ComposerWrap>
 
     {showInfo&&<Overlay onClick={()=>setShowInfo(false)}><Modal onClick={e=>e.stopPropagation()}><h3>Conversation details</h3><p style={{color:'var(--text-muted)',margin:'.3rem 0 1rem'}}>{title} · {messages.length} messages</p><FileRow><span>📌 On the board</span><strong>{messages.filter(m=>m.pinned&&m.type!=='system').length}</strong></FileRow><FileRow><span>📎 Attachments</span><strong>{messages.reduce((n,m)=>n+(m.attachments?.length||0),0)}</strong></FileRow><button onClick={()=>setShowInfo(false)} style={{marginTop:'1rem',padding:'.65rem 1rem',borderRadius:10,border:0,background:'var(--amber)',color:'white'}}>Close</button></Modal></Overlay>}
+    {seenFor&&(()=>{const ids=readersOf(seenFor).sort((a,b)=>(nameOf[a]||'').localeCompare(nameOf[b]||''));return <Overlay onClick={()=>setSeenFor(null)}><Modal onClick={e=>e.stopPropagation()} role="dialog" aria-label="Seen by"><h3 style={{margin:0,display:'flex',alignItems:'center',gap:'.4rem'}}><span style={{width:18,display:'inline-flex'}}><EyeIcon/></span>Seen by {ids.length}</h3><p style={{color:'var(--text-muted)',fontSize:'.8rem',margin:'.25rem 0 .6rem'}}>{seenFor.senderName} · {formatTime(seenFor.createdAt)}</p>{ids.length?ids.map(u=><FileRow key={u}><span style={{display:'flex',alignItems:'center',gap:'.5rem'}}><Dot $on={presence.isActive(u)}/>{nameOf[u]||'Member'}</span></FileRow>):<p style={{fontSize:'.85rem',color:'var(--text-muted)'}}>Nobody else has seen it yet.</p>}<button onClick={()=>setSeenFor(null)} style={{marginTop:'1rem',padding:'.65rem 1rem',borderRadius:10,border:0,background:'var(--amber)',color:'white'}}>Close</button></Modal></Overlay>;})()}
     {panel==='board'&&<BoardPanel messages={messages} isAdmin={isAdmin} onClose={closePanel} onShowInChat={showInChat} focusId={boardFocus}/>}
     {panel==='threads'&&<ThreadsPanel threads={threads} user={{uid:myUid,name:userProfile?.name}} isAdmin={isAdmin} openId={threadId} onOpenThread={setThreadId} onClose={closePanel}/>}
     {panel==='shared'&&<SharedPanel room={room} items={shared} user={{uid:myUid,name:userProfile?.name}} isAdmin={isAdmin} onClose={closePanel}/>}
