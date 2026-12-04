@@ -1,7 +1,8 @@
 import { useState, useEffect, useRef } from 'react';
+import { signOutAndForgetDevice } from '../lib/push';
 import { useNavigate } from 'react-router-dom';
 import {
-  EmailAuthProvider, reauthenticateWithCredential, updateEmail, signOut,
+  EmailAuthProvider, reauthenticateWithCredential, updateEmail,
 } from 'firebase/auth';
 import {
   collection, doc, getDocs, addDoc, updateDoc, deleteDoc, query, where, limit,
@@ -11,8 +12,6 @@ import { auth, db } from '../lib/firebase';
 import { uploadProfilePhoto } from '../lib/storage';
 import emailjs from '@emailjs/browser';
 import styled from 'styled-components';
-import { registerPushNotifications } from '../utils/pushNotifications';
-import { triggerNotification } from '../utils/notifyServer';
 
 const Page = styled.div`padding: 1.25rem; max-width: 480px; margin: 0 auto;`;
 
@@ -165,7 +164,7 @@ const ModalCancelBtn = styled(CancelBtn)`flex: 1; padding: 0.7rem;`;
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
-const classLabel = c => c === 'monwed' ? 'Mon / Wed' : c === 'tuethu' ? 'Tue / Thu' : c === 'both' ? 'Both Classes' : '—';
+const classLabel = c => c === 'monwed' ? 'Mon / Wed' : c === 'tuethu' ? 'Tue / Thu' : c === 'both' ? 'Both Classes' : c === 'online' ? 'Online only' : '—';
 
 function generateSixDigitCode() {
   return String(Math.floor(100000 + Math.random() * 900000));
@@ -221,8 +220,6 @@ export default function Account({ userProfile }) {
   const [classMsg, setClassMsg] = useState('');
 
   const [busy, setBusy] = useState(false);
-  const [notifState, setNotifState] = useState('idle');
-  const [notifMsg, setNotifMsg] = useState('');
 
   useEffect(() => {
     async function loadPendingRequest() {
@@ -446,10 +443,6 @@ export default function Account({ userProfile }) {
       setPendingClassRequest({ id: created.id, ...newReqData });
       setShowClassModal(false);
 
-      await triggerNotification('account-request-submitted', {
-        requestType: 'class-change',
-        name: userProfile.name,
-      });
     } catch (err) {
       console.error(err);
       setClassMsg('Failed to submit request. Please try again.');
@@ -468,24 +461,6 @@ export default function Account({ userProfile }) {
     }
   }
 
-  async function handleEnableNotifications() {
-    setNotifState('busy');
-    setNotifMsg('');
-    try {
-      const playerId = await registerPushNotifications(userProfile, { requestPermission: true });
-      if (playerId) {
-        setNotifState('enabled');
-      } else {
-        setNotifState('error');
-        setNotifMsg("Couldn't enable notifications on this device. Please try again.");
-      }
-    } catch (err) {
-      console.error(err);
-      setNotifState('error');
-      setNotifMsg(err.message || 'Failed to enable notifications.');
-    }
-  }
-
   // ── Sign out / unregister ─────────────────────────────────────────────
 
   async function handleUnregister() {
@@ -498,21 +473,15 @@ export default function Account({ userProfile }) {
         status: 'pending',
         requestedAt: serverTimestamp(),
       });
-      // Must fire before signOut below — the notify function requires a
-      // signed-in caller for this notification kind.
-      await triggerNotification('account-request-submitted', {
-        requestType: 'account-removal',
-        name: userProfile.name,
-      });
     } catch (err) {
       console.error('Failed to record unregister request:', err);
     }
-    await signOut(auth);
+    await signOutAndForgetDevice();
     navigate('/login');
   }
 
   async function handleSignOut() {
-    await signOut(auth);
+    await signOutAndForgetDevice();
     navigate('/login');
   }
 
@@ -654,24 +623,6 @@ export default function Account({ userProfile }) {
             ) : (
               <EditBtn onClick={openClassModal}>Request Class Change</EditBtn>
             )}
-          </Row>
-        </Card>
-      </Section>
-
-      {/* Notifications */}
-      <Section>
-        <SectionLabel>Notifications</SectionLabel>
-        <Card>
-          <Row>
-            <div>
-              <RowLabel>Push Notifications</RowLabel>
-              <RowValue>{userProfile?.notificationsEnabled ? 'Enabled' : 'Not enabled yet'}</RowValue>
-              <HelpText>Allow browser notifications so the app can alert you about new messages, announcements, requests, and account updates.</HelpText>
-              {notifMsg && <Msg $error={notifState === 'error'}>{notifMsg}</Msg>}
-            </div>
-            <SaveBtn onClick={handleEnableNotifications} disabled={notifState === 'busy'}>
-              {notifState === 'busy' ? 'Enabling…' : 'Enable notifications'}
-            </SaveBtn>
           </Row>
         </Card>
       </Section>

@@ -5,9 +5,9 @@ import reactRefresh from 'eslint-plugin-react-refresh'
 import { defineConfig, globalIgnores } from 'eslint/config'
 
 export default defineConfig([
-  globalIgnores(['dist', 'public', '_backup']),
+  globalIgnores(['dist', 'admin/dist', 'public', 'admin/public', '_backup']),
   {
-    files: ['src/**/*.{js,jsx}'],
+    files: ['src/**/*.{js,jsx}', 'admin/src/**/*.{js,jsx}'],
     extends: [
       js.configs.recommended,
       reactHooks.configs.flat.recommended,
@@ -19,7 +19,17 @@ export default defineConfig([
     },
   },
   {
-    files: ['netlify/functions/**/*.js'],
+    // The UI kit is a bag of styled primitives plus a few helpers; hot-reload purity doesn't matter here.
+    files: ['admin/src/ui.jsx'],
+    rules: { 'react-refresh/only-export-components': 'off' },
+  },
+  {
+    files: ['admin/vite.config.js', 'tests/**/*.mjs'],
+    extends: [js.configs.recommended],
+    languageOptions: { globals: globals.node, sourceType: 'module' },
+  },
+  {
+    files: ['netlify/**/*.js'],
     extends: [js.configs.recommended],
     languageOptions: {
       globals: globals.node,

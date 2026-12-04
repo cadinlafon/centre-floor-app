@@ -10,7 +10,8 @@ service firebase.storage {
 
     match /chat-attachments/{room}/{uid}/{fileName} {
       allow read: if request.auth != null;
-      allow write: if request.auth != null && request.auth.uid == uid && request.resource.size < 15 * 1024 * 1024;
+      // Read-only legacy files: new chat uploads go to Backblaze B2 via the media function.
+      allow write: if false;
       allow delete: if request.auth != null && request.auth.uid == uid;
     }
 

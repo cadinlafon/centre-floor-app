@@ -9,3 +9,11 @@
   # runtime with ERR_REQUIRE_ESM). Shipping it as real node_modules files
   # instead of a bundled blob sidesteps the problem entirely.
   external_node_modules = ["firebase-admin"]
+
+# Fallback route to the notifications Worker (Cloudflare) through this domain, for phones or
+# networks that block *.workers.dev. The app tries the Worker directly first.
+[[redirects]]
+  from = "/notify-api/*"
+  to = "https://elan-notifications.cadinlafon.workers.dev/:splat"
+  status = 200
+  force = true

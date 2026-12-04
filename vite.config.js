@@ -14,6 +14,8 @@ export default defineConfig({
   plugins: [
     VitePWA({
       registerType: 'autoUpdate',
+      // Push notifications: the generated service worker also loads public/push-handler.js.
+      workbox: { importScripts: ['push-handler.js'] },
       manifest: {
         name: 'Élan',
         short_name: 'Élan',

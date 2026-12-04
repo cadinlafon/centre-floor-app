@@ -1,43 +1,46 @@
+import { lazy, Suspense } from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import GlobalStyles from './GlobalStyles';
-import { useState, useEffect } from 'react';
-import styled from 'styled-components';
 import { useAuth } from './hooks/useAuth';
-import StudentProfile from './pages/admin/StudentProfile';
 // Pages - Auth
 import Login from './pages/Login';
-import RequestAccess from './pages/RequestAccess';
 import SetPassword from './pages/SetPassword';
 import PendingApproval from './pages/PendingApproval';
 // Pages - App
 import Home from './pages/Home';
 import Schedule from './pages/Schedule';
 import ClassChat from './pages/ClassChat';
-import MonWed from './pages/MonWed';
-import TueThu from './pages/TueThu';
-import Announcement from './pages/Announcement';
 import Account from './pages/Account';
 import Playlist from './pages/Playlist';
 import Videos from './pages/Videos';
-import VideoUpload from './pages/VideoUpload';
-import Workouts from './pages/Workouts';
+import DevInfo from './pages/DevInfo';
+import About from './pages/About';
+import Resources from './pages/Resources';
+import LivePage from './features/live/LivePage';
+import LiveProvider from './features/live/LiveProvider';
+import MiniPlayer from './features/live/MiniPlayer';
+import ViewportShell from './components/ViewportShell';
+import PopupProvider from './features/messaging/PopupProvider';
+import InstallPrompt from './components/InstallPrompt';
 // Pages - Admin
-import AdminOverview from './pages/admin/Overview';
-import AdminUsers from './pages/admin/Users';
-import AdminAccessApproval from './pages/admin/AccessApproval';
-import AdminAnalytics from './pages/admin/Analytics';
-import AdminAnnouncements from './pages/admin/Announcements';
-import AdminNotifications from './pages/admin/Notifications';
-import AdminNotificationSettings from './pages/admin/NotificationSettings';
-import AdminWorkouts from './pages/admin/AdminWorkouts';
-import WorkoutEditor from './pages/admin/WorkoutEditor';
 
 // Components
 import LoadingScreen from './components/LoadingScreen';
+import NotificationsProvider from './components/NotificationsProvider';
 import Layout from './components/Layout';
-import AdminLayout from './components/AdminLayout';
+import AdminRedirect from './components/AdminRedirect';
 import ReportAndSuggest from './pages/ReportAndSuggest';
-import { registerPushNotifications, listenForForegroundNotifications } from './utils/pushNotifications';
+
+// Loaded on demand (keeps the main bundle small enough for the offline cache):
+// signed-out pages and billing. (Admin pages live in Élan Admin — see admin/.)
+const Landing = lazy(() => import('./pages/public/Landing'));
+const Register = lazy(() => import('./pages/public/Register'));
+const Join = lazy(() => import('./pages/public/Join'));
+const Contact = lazy(() => import('./pages/public/Contact'));
+const Billing = lazy(() => import('./pages/billing/Billing'));
+const Subscription = lazy(() => import('./pages/billing/Subscription'));
+const Stats = lazy(() => import('./pages/Stats'));
+const Notifications = lazy(() => import('./pages/Notifications'));
 
 // ─── Route Guards ─────────────────────────────────────────────────────────────
 
@@ -49,154 +52,43 @@ function PublicRoute({ user, children }) {
 function PrivateRoute({ user, userProfile, loading, children }) {
   if (loading) return <LoadingScreen />;
   if (!user) return <Navigate to="/login" replace />;
-  if (userProfile?.status === 'pending') return <Navigate to="/pending" replace />;
   const isAdmin = ['admin', 'superadmin'].includes(userProfile?.role);
+  // No profile, or not approved yet: the data rules won't serve member content anyway,
+  // so send them to the waiting page instead of an empty app.
+  if (!isAdmin && userProfile?.status !== 'approved') return <Navigate to="/pending" replace />;
   return <Layout userProfile={userProfile} isAdmin={isAdmin}>{children}</Layout>;
 }
-
-function AdminRoute({ user, userProfile, loading, children }) {
-  if (loading) return <LoadingScreen />;
-  if (!user) return <Navigate to="/login" replace />;
-  if (!['admin', 'superadmin'].includes(userProfile?.role)) return <Navigate to="/home" replace />;
-  return <AdminLayout userProfile={userProfile} isAdmin={true}>{children}</AdminLayout>;
-}
-
-const PromptOverlay = styled.div`
-  position: fixed;
-  inset: 0;
-  background: rgba(15, 23, 42, 0.6);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  z-index: 400;
-  padding: 1rem;
-`;
-
-const PromptCard = styled.div`
-  background: var(--bg-card);
-  border: 1.5px solid var(--border);
-  border-radius: var(--radius-lg);
-  padding: 1.25rem;
-  width: min(100%, 360px);
-  box-shadow: var(--shadow-lg);
-`;
-
-const PromptTitle = styled.h3`
-  margin: 0 0 0.5rem;
-  color: var(--brown-dark);
-  font-family: Georgia, serif;
-`;
-
-const PromptBody = styled.p`
-  margin: 0 0 1rem;
-  color: var(--text-secondary);
-  font-size: 0.95rem;
-  line-height: 1.5;
-`;
-
-const PromptActions = styled.div`
-  display: flex;
-  gap: 0.75rem;
-`;
-
-const PromptButton = styled.button`
-  flex: 1;
-  border: none;
-  border-radius: 10px;
-  padding: 0.7rem 0.85rem;
-  font-weight: 700;
-  cursor: pointer;
-  background: ${p => p.$primary ? 'linear-gradient(135deg, #78350f, #d97706)' : 'var(--bg-secondary)'};
-  color: ${p => p.$primary ? 'white' : 'var(--text-primary)'};
-`;
 
 // ─── App ──────────────────────────────────────────────────────────────────────
 
 export default function App() {
   const { user, userProfile, loading } = useAuth();
-  const [showNotificationPrompt, setShowNotificationPrompt] = useState(false);
-  const [promptBusy, setPromptBusy] = useState(false);
-  const [promptError, setPromptError] = useState('');
-
-  useEffect(() => {
-    if (!userProfile?.uid) return;
-
-    let cancelled = false;
-
-    async function initNotifications() {
-      try {
-        await registerPushNotifications(userProfile);
-        if (!cancelled) await listenForForegroundNotifications();
-      } catch (err) {
-        console.error('OneSignal initialization failed:', err);
-      }
-    }
-
-    initNotifications();
-    return () => { cancelled = true; };
-    // Intentionally scoped to uid only — re-running this on every unrelated
-    // profile field change (name, photo, etc.) would re-register push
-    // notifications far more often than needed.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [userProfile?.uid]);
-
-  useEffect(() => {
-    if (!userProfile?.uid || typeof window === 'undefined' || !('Notification' in window)) return;
-    if (Notification.permission !== 'default') return;
-    if (showNotificationPrompt || promptBusy) return;
-    // Synchronizing with the browser's own Notification.permission state —
-    // exactly the "subscribe to an external system" case effects are for.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    setShowNotificationPrompt(true);
-  }, [userProfile?.uid, showNotificationPrompt, promptBusy]);
-
-  async function handleEnableNotifications() {
-    if (!userProfile?.uid) return;
-    setPromptBusy(true);
-    setPromptError('');
-    try {
-      const result = await registerPushNotifications(userProfile, { requestPermission: true });
-      if (result) {
-        setShowNotificationPrompt(false);
-      } else {
-        setPromptError("Couldn't enable notifications on this device. You can try again later from your Account page.");
-      }
-    } catch (err) {
-      console.error('Notification prompt failed:', err);
-      setPromptError(err.message || "Couldn't enable notifications on this device.");
-    } finally {
-      setPromptBusy(false);
-    }
-  }
 
   const privateProps = { user, userProfile, loading };
 
   return (
     <>
       <GlobalStyles />
-      {showNotificationPrompt && (
-        <PromptOverlay>
-          <PromptCard>
-            <PromptTitle>Enable notifications</PromptTitle>
-            <PromptBody>Allow push notifications so you never miss announcements, class messages, and account updates.</PromptBody>
-            {promptError && <PromptBody style={{ color: '#dc2626' }}>{promptError}</PromptBody>}
-            <PromptActions>
-              <PromptButton onClick={() => { setShowNotificationPrompt(false); setPromptError(''); }}>
-                {promptError ? 'Close' : 'Not now'}
-              </PromptButton>
-              <PromptButton $primary onClick={handleEnableNotifications} disabled={promptBusy}>
-                {promptBusy ? 'Enabling…' : 'Allow'}
-              </PromptButton>
-            </PromptActions>
-          </PromptCard>
-        </PromptOverlay>
-      )}
+      {/* Only members get the notification listeners (rules refuse them to everyone else). */}
+      <NotificationsProvider uid={userProfile && (userProfile.status === 'approved' || ['admin', 'superadmin'].includes(userProfile.role)) ? userProfile.uid : null}>
+      <LiveProvider userProfile={userProfile}>
       <BrowserRouter>
+      <ViewportShell>
+      {/* Popups, banners and corner alerts made in Admin → Popups (members only see approved-member content). */}
+      <PopupProvider user={userProfile} isAdmin={['admin', 'superadmin'].includes(userProfile?.role)}>
         {loading ? <LoadingScreen /> : (
+        <Suspense fallback={<LoadingScreen />}>
         <Routes>
           {/* ── Auth ── */}
           <Route path="/login" element={<PublicRoute user={user}><Login /></PublicRoute>} />
-          <Route path="/request-access" element={<PublicRoute user={user}><RequestAccess /></PublicRoute>} />
+          {/* Request Access is now part of Register. */}
+          <Route path="/request-access" element={<Navigate to="/register" replace />} />
+          {/* ── Signed-out landing & registration ── */}
+          <Route path="/register"        element={<PublicRoute user={user}><Register /></PublicRoute>} />
+          <Route path="/register/online" element={<Navigate to="/register?type=online" replace />} />
+          {/* The one-time secure link from the approval email. Not PublicRoute: it signs them in itself. */}
+          <Route path="/join/:token"     element={<Join />} />
+          <Route path="/contact"         element={<PublicRoute user={user}><Contact /></PublicRoute>} />
           {/*
             NOT wrapped in PublicRoute on purpose: createUserWithEmailAndPassword signs
             the user in immediately, which would otherwise cause PublicRoute to redirect
@@ -208,43 +100,40 @@ export default function App() {
 
           {/* ── App ── */}
           <Route path="/home"         element={<PrivateRoute {...privateProps}><Home userProfile={userProfile} /></PrivateRoute>} />
-          <Route path="/schedule"     element={<PrivateRoute {...privateProps}><Schedule /></PrivateRoute>} />
+          <Route path="/schedule"     element={<PrivateRoute {...privateProps}><Schedule userProfile={userProfile} /></PrivateRoute>} />
           <Route path="/class-chat"   element={<PrivateRoute {...privateProps}><ClassChat userProfile={userProfile} /></PrivateRoute>} />
-          <Route path="/mon-wed"      element={<PrivateRoute {...privateProps}><MonWed userProfile={userProfile} /></PrivateRoute>} />
-          <Route path="/tue-thu"      element={<PrivateRoute {...privateProps}><TueThu userProfile={userProfile} /></PrivateRoute>} />
-          <Route path="/announcement" element={<PrivateRoute {...privateProps}><Announcement /></PrivateRoute>} />
+          {/* Announcements became Notices (a card on Home). Old links land there. */}
+          <Route path="/announcement" element={<Navigate to="/home" replace />} />
           <Route path="/account"      element={<PrivateRoute {...privateProps}><Account userProfile={userProfile} /></PrivateRoute>} />
           <Route path="/report"      element={<PrivateRoute {...privateProps}><ReportAndSuggest userProfile={userProfile} /></PrivateRoute>} />
           <Route path="/playlist"    element={<PrivateRoute {...privateProps}><Playlist /></PrivateRoute>} />
           <Route path="/videos"      element={<PrivateRoute {...privateProps}><Videos userProfile={userProfile} /></PrivateRoute>} />
-          <Route
-  path="/workouts"
-  element={
-    <PrivateRoute {...privateProps}>
-      <Workouts />
-    </PrivateRoute>
-  }
-/>
+          <Route path="/dev-info"    element={<PrivateRoute {...privateProps}><DevInfo /></PrivateRoute>} />
+          <Route path="/about"       element={<PrivateRoute {...privateProps}><About /></PrivateRoute>} />
+          <Route path="/live"       element={<PrivateRoute {...privateProps}><LivePage userProfile={userProfile} /></PrivateRoute>} />
+          <Route path="/resources"   element={<PrivateRoute {...privateProps}><Resources /></PrivateRoute>} />
+          <Route path="/billing"      element={<PrivateRoute {...privateProps}><Billing userProfile={userProfile} /></PrivateRoute>} />
+          <Route path="/stats"        element={<PrivateRoute {...privateProps}><Stats userProfile={userProfile} /></PrivateRoute>} />
+          <Route path="/notifications" element={<PrivateRoute {...privateProps}><Notifications userProfile={userProfile} /></PrivateRoute>} />
+          <Route path="/subscription" element={<PrivateRoute {...privateProps}><Subscription userProfile={userProfile} /></PrivateRoute>} />
 
-          {/* ── Admin ── */}
-          <Route path="/admin"               element={<AdminRoute {...privateProps}><AdminOverview userProfile={userProfile} /></AdminRoute>} />
-          <Route path="/admin/users"         element={<AdminRoute {...privateProps}><AdminUsers /></AdminRoute>} />
-          <Route path="/admin/access"        element={<AdminRoute {...privateProps}><AdminAccessApproval /></AdminRoute>} />
-          <Route path="/admin/analytics"     element={<AdminRoute {...privateProps}><AdminAnalytics /></AdminRoute>} />
-          <Route path="/admin/announcements" element={<AdminRoute {...privateProps}><AdminAnnouncements userProfile={userProfile} /></AdminRoute>} />
-          <Route path="/admin/notifications" element={<AdminRoute {...privateProps}><AdminNotifications userProfile={userProfile} /></AdminRoute>} />
-          <Route path="/admin/notification-settings" element={<AdminRoute {...privateProps}><AdminNotificationSettings /></AdminRoute>} />
-          <Route path="/admin/workouts"      element={<AdminRoute {...privateProps}><AdminWorkouts /></AdminRoute>} />
-          <Route path="/admin/workouts/:token" element={<AdminRoute {...privateProps}><WorkoutEditor /></AdminRoute>} />
-          <Route path="/admin/videos/upload" element={<AdminRoute {...privateProps}><VideoUpload userProfile={userProfile} /></AdminRoute>} />
-          <Route path="/admin/users/:token"  element={<AdminRoute {...privateProps}><StudentProfile userProfile={userProfile} /></AdminRoute>} />
+          {/* ── Admin: everything lives in Élan Admin (admin-elanfitness.web.app) ── */}
+          <Route path="/admin/*"          element={<AdminRedirect />} />
+          <Route path="/admin"            element={<AdminRedirect />} />
 
           {/* ── Fallback ── */}
-          <Route path="*" element={<Navigate to={user ? '/home' : '/login'} replace />} />
-          <Route path="/" element={<Navigate to={user ? '/home' : '/login'} replace />} />
+          <Route path="/" element={user ? <Navigate to="/home" replace /> : <Landing />} />
+          <Route path="*" element={<Navigate to={user ? '/home' : '/'} replace />} />
         </Routes>
+        </Suspense>
         )}
+        <MiniPlayer />
+        <InstallPrompt enabledFor={userProfile?.status === 'approved' ? userProfile.uid : null} />
+      </PopupProvider>
+      </ViewportShell>
       </BrowserRouter>
+      </LiveProvider>
+      </NotificationsProvider>
     </>
   );
 }

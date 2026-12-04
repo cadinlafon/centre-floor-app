@@ -1,10 +1,9 @@
 import styled from 'styled-components';
+import { signOutAndForgetDevice } from '../lib/push';
 import { useNavigate } from 'react-router-dom';
-import { signOut } from 'firebase/auth';
-import { auth } from '../lib/firebase';
 import TopBar from './Topbar';
 import BottomNav from './Bottomnav';
-import { useKeyboardVisible } from '../hooks/useKeyboardVisible';
+import { useKeyboardOpen } from '../hooks/useKeyboardOpen';
 
 const Page = styled.div`
   min-height: 100vh;
@@ -20,11 +19,12 @@ const Content = styled.main`
 `;
 
 export default function Layout({ userProfile, isAdmin, children }) {
-  const { isKeyboardVisible } = useKeyboardVisible();
+  // The bottom nav steps aside while typing, so the field and keyboard get the room.
+  const { open: isKeyboardVisible } = useKeyboardOpen();
   const navigate = useNavigate();
 
   async function handleSignOut() {
-    await signOut(auth);
+    await signOutAndForgetDevice();
     navigate('/login');
   }
 
@@ -33,6 +33,8 @@ export default function Layout({ userProfile, isAdmin, children }) {
       <TopBar userProfile={userProfile} isAdmin={isAdmin} handleSignOut={handleSignOut} />
       
       <Content $keyboardOpen={isKeyboardVisible}>
+        {/* Top banners from Admin → Popups render here, under the top bar. */}
+        <div id="app-banner-top" />
         {children}
       </Content>
 

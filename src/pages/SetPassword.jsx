@@ -4,7 +4,6 @@ import { createUserWithEmailAndPassword } from 'firebase/auth';
 import { doc, getDoc, setDoc, updateDoc, serverTimestamp } from 'firebase/firestore';
 import { auth, db } from '../lib/firebase';
 import { uploadProfilePhoto } from '../lib/storage';
-import { triggerNotification } from '../utils/notifyServer';
 import styled from 'styled-components';
 
 const Page = styled.div`
@@ -171,16 +170,14 @@ export default function SetPassword() {
         class: invite.class,
         status: 'approved',
         passwordSetAt: serverTimestamp(),
+        // Firestore rules check this invite (pending, unexpired, sent to this email)
+        // before allowing a self-created, approved profile.
+        inviteToken: invite.id,
       });
 
       // invite.id is the token — invites/{token} — see checkToken above.
       await updateDoc(doc(db, 'invites', invite.id), { status: 'used' });
 
-      await triggerNotification('password-set', {
-        userId: newUserId,
-        name: invite.name,
-        email: invite.email,
-      });
 
       setNewUid(newUserId);
       setStatus('photo');

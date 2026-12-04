@@ -4,10 +4,31 @@
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, interactive-widget=resizes-content" />
+    <meta name="theme-color" content="#fdf6ec" />
     <title>Élan</title>
+    <script>
+      // Apply the saved theme before first paint so dark mode never flashes light.
+      try {
+        if (localStorage.getItem('centre-floor:theme') === 'dark') {
+          document.documentElement.dataset.theme = 'dark';
+          document.querySelector('meta[name="theme-color"]').setAttribute('content', '#15110e');
+        }
+      } catch (e) {}
+    </script>
+    <style>
+      html, body { margin: 0; background: #fdf6ec; }
+      :root[data-theme='dark'] body, :root[data-theme='dark'] { background: #15110e; }
+      /* Shown instantly, before any JavaScript has downloaded — React replaces
+         it on mount. Without this the page is blank white while the bundle loads. */
+      #boot { min-height: 100vh; display: flex; align-items: center; justify-content: center; }
+      #boot i { width: 40px; height: 40px; border-radius: 50%; border: 3px solid #c89116;
+        border-top-color: #d97706; animation: boot-spin 0.7s linear infinite; }
+      @keyframes boot-spin { to { transform: rotate(360deg); } }
+      @media (prefers-reduced-motion: reduce) { #boot i { animation-duration: 2s; } }
+    </style>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root"><div id="boot" role="status" aria-label="Loading"><i></i></div></div>
     <script type="module" src="/src/main.jsx"></script>
   </body>
 </html>

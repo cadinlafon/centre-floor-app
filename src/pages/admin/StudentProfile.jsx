@@ -6,10 +6,8 @@ import {
 import { db } from '../../lib/firebase';
 import { toDate } from '../../utils/dates';
 import { uidToToken } from '../../utils/tokens';
-import { triggerNotification } from '../../utils/notifyServer';
 import styled from 'styled-components';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';
-import AdminLayout from '../../components/AdminLayout';
 
 // ─── Styles ──────────────────────────────────────────────────────────────────
 
@@ -202,12 +200,13 @@ const CenteredNote = styled.p`
 
 // ─── Constants ───────────────────────────────────────────────────────────────
 
-const ROOM_LABELS = { 'class-chat': 'Class Chat', 'mon-wed': 'Mon/Wed', 'tue-thu': 'Tue/Thu' };
+const ROOM_LABELS = { 'class-chat': 'Class Chat' };
 
 const classLabel = c =>
   c === 'monwed' ? 'Mon / Wed' :
   c === 'tuethu' ? 'Tue / Thu' :
-  c === 'both'   ? 'Both Classes' : '—';
+  c === 'both'   ? 'Both Classes' :
+  c === 'online' ? 'Online only' : '—';
 
 function getLastNDays(n) {
   const days = [];
@@ -245,7 +244,7 @@ function memberSince(ts) {
 
 // ─── Component ────────────────────────────────────────────────────────────────
 
-export default function StudentProfile({ userProfile: adminProfile }) {
+export default function StudentProfile() {
   const { token } = useParams();
   const navigate = useNavigate();
 
@@ -266,7 +265,6 @@ export default function StudentProfile({ userProfile: adminProfile }) {
   const [pendingClassReq, setPendingClassReq] = useState(null);
   const [classReqBusy, setClassReqBusy] = useState(false);
 
-  const isViewerAdmin = ['admin', 'superadmin'].includes(adminProfile?.role);
 
   useEffect(() => {
     async function load() {
@@ -360,7 +358,7 @@ export default function StudentProfile({ userProfile: adminProfile }) {
       // the client), so they'd be left able to authenticate but with no
       // profile. Same limitation existed under the prior backend.
       await deleteDoc(doc(db, 'users', student.uid));
-      navigate('/admin/users');
+      navigate('/users');
     } catch {
       setRemoveError('Failed to remove student. Please try again.');
     } finally {
@@ -375,11 +373,6 @@ export default function StudentProfile({ userProfile: adminProfile }) {
       await updateDoc(doc(db, 'users', student.uid), { class: pendingClassReq.requestedClass });
       await updateDoc(doc(db, 'classChangeRequests', pendingClassReq.id), { status: 'approved' });
 
-      await triggerNotification('class-change-resolved', {
-        userId: student.uid,
-        approved: true,
-        requestedClassLabel: classLabel(pendingClassReq.requestedClass),
-      });
 
       setStudent(prev => ({ ...prev, class: pendingClassReq.requestedClass }));
       setNewClass(pendingClassReq.requestedClass);
@@ -397,11 +390,6 @@ export default function StudentProfile({ userProfile: adminProfile }) {
     if (!confirm(`Deny ${student.name}'s request to move to ${classLabel(pendingClassReq.requestedClass)}?`)) return;
     setClassReqBusy(true);
     try {
-      await triggerNotification('class-change-resolved', {
-        userId: student.uid,
-        approved: false,
-        requestedClassLabel: classLabel(pendingClassReq.requestedClass),
-      });
       await deleteDoc(doc(db, 'classChangeRequests', pendingClassReq.id));
       setPendingClassReq(null);
     } catch (err) {
@@ -414,17 +402,17 @@ export default function StudentProfile({ userProfile: adminProfile }) {
 
   if (loading) {
     return (
-      <AdminLayout userProfile={adminProfile} isAdmin={isViewerAdmin}>
+      <>
         <Page><CenteredNote>Loading student profile…</CenteredNote></Page>
-      </AdminLayout>
+      </>
     );
   }
 
   if (notFound) {
     return (
-      <AdminLayout userProfile={adminProfile} isAdmin={isViewerAdmin}>
+      <>
         <Page><CenteredNote>Student not found.</CenteredNote></Page>
-      </AdminLayout>
+      </>
     );
   }
 
@@ -433,9 +421,9 @@ export default function StudentProfile({ userProfile: adminProfile }) {
   const firstInitial = student.name?.[0]?.toUpperCase() || '?';
 
   return (
-    <AdminLayout userProfile={adminProfile} isAdmin={isViewerAdmin}>
+    <>
       <Page>
-        <BackBtn onClick={() => navigate('/admin/users')}>← Back to Roster</BackBtn>
+        <BackBtn onClick={() => navigate('/users')}>← Back to Roster</BackBtn>
 
         <SectionLabel>Student Profile</SectionLabel>
 
@@ -520,16 +508,6 @@ export default function StudentProfile({ userProfile: adminProfile }) {
             <StatLabel>Class Chat</StatLabel>
           </StatCard>
           <StatCard>
-            <StatIcon>🌿</StatIcon>
-            <StatNum>{messages.filter(m => m.room === 'mon-wed').length}</StatNum>
-            <StatLabel>Mon/Wed</StatLabel>
-          </StatCard>
-          <StatCard>
-            <StatIcon>🌸</StatIcon>
-            <StatNum>{messages.filter(m => m.room === 'tue-thu').length}</StatNum>
-            <StatLabel>Tue/Thu</StatLabel>
-          </StatCard>
-          <StatCard>
             <StatIcon>⏳</StatIcon>
             <StatNum>{memberSince(student.createdAt)}</StatNum>
             <StatLabel>Member For</StatLabel>
@@ -585,6 +563,7 @@ export default function StudentProfile({ userProfile: adminProfile }) {
                 <option value="monwed">Mon / Wed</option>
                 <option value="tuethu">Tue / Thu</option>
                 <option value="both">Both Classes</option>
+                <option value="online">Online only</option>
               </Select>
               <ModalBtns>
                 <CancelBtn onClick={() => setShowEditClass(false)}>Cancel</CancelBtn>
@@ -596,6 +575,6 @@ export default function StudentProfile({ userProfile: adminProfile }) {
           </Modal>
         )}
       </Page>
-    </AdminLayout>
+    </>
   );
 }

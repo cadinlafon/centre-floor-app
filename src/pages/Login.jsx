@@ -102,39 +102,7 @@ const ErrorMsg = styled.p`
   text-align: center;
 `;
 
-const Divider = styled.div`
-  display: flex;
-  align-items: center;
-  gap: 0.75rem;
-  margin: 1.5rem 0;
-  color: var(--text-muted);
-  font-size: 0.85rem;
 
-  &::before, &::after {
-    content: '';
-    flex: 1;
-    height: 1px;
-    background: var(--border);
-  }
-`;
-
-const RequestBtn = styled(Link)`
-  display: block;
-  text-align: center;
-  padding: 0.875rem;
-  border: 1.5px solid var(--amber);
-  border-radius: 10px;
-  color: var(--amber);
-  font-size: 0.95rem;
-  font-weight: 600;
-  text-decoration: none;
-  transition: background 0.2s, color 0.2s;
-
-  &:hover {
-    background: var(--amber);
-    color: white;
-  }
-`;
 
 const ForgotLink = styled.button`
   display: block;
@@ -361,11 +329,9 @@ export default function Login() {
 
         <ForgotLink onClick={openForgotModal}>Forgot password?</ForgotLink>
 
-        <Divider>or</Divider>
-
-        <RequestBtn to="/request-access">
-          Request Access
-        </RequestBtn>
+        <p style={{ textAlign: 'center', margin: '1rem 0 0', fontSize: '0.85rem', color: 'var(--text-muted)' }}>
+          New here? <Link to="/register" style={{ color: 'var(--amber)', fontWeight: 600 }}>Register</Link> · <Link to="/" style={{ color: 'var(--text-muted)' }}>About Élan</Link>
+        </p>
       </Card>
 
       {showForgotModal && (

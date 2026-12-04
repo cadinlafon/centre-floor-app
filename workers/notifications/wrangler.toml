@@ -1,0 +1,29 @@
+# Élan notifications Worker — push (FCM HTTP v1) + in-app notifications, backed by Firestore.
+# Deploy:  cd workers/notifications && npx wrangler deploy
+# Secrets (never in this file):
+#   npx wrangler secret put FIREBASE_SERVICE_ACCOUNT    ← the service-account JSON (same one the Netlify functions use)
+name = "elan-notifications"
+main = "src/index.js"
+compatibility_date = "2026-11-01"
+workers_dev = true
+preview_urls = false
+
+[vars]
+FIREBASE_PROJECT_ID = "centerfloorfitness"
+ALLOWED_ORIGINS = "https://app.elanfitnessmethod.com,https://centerfloorfitness.web.app,https://centerfloorfitness.firebaseapp.com,https://admin-elanfitness.web.app,https://admin-elanfitness.firebaseapp.com"
+APP_URL = "https://app.elanfitnessmethod.com"
+ADMIN_URL = "https://admin-elanfitness.web.app"
+STUDIO_TIME_ZONE = "America/Phoenix"
+# Free plan: 50 outbound requests per run (each push is one). On Workers Paid, raise to 900.
+SUBREQUEST_LIMIT = "50"
+
+# Short-lived shared cache (member list, Google access token) — see src/cache.js.
+[[kv_namespaces]]
+binding = "NOTIFY_CACHE"
+id = "c9e8356278d44c618fb15487123efaad"
+
+[triggers]
+crons = ["* * * * *"]
+
+[observability]
+enabled = true

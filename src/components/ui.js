@@ -1,4 +1,4 @@
-import styled from 'styled-components';
+import styled, { keyframes } from 'styled-components';
 
 /** Shared card surface — consistent radius/border/shadow for new UI instead
  * of each page hand-rolling its own slightly-different values. */
@@ -51,4 +51,20 @@ export const SecondaryButton = styled.button`
   opacity: ${p => (p.disabled ? 0.6 : 1)};
   transition: border-color 0.2s;
   &:hover { border-color: var(--amber); }
+`;
+
+const shimmer = keyframes`
+  from { background-position: 200% 0; }
+  to   { background-position: -200% 0; }
+`;
+
+/** Loading placeholder block. Size it with width/height props or style. */
+export const Skeleton = styled.div`
+  width: ${p => p.$w || '100%'};
+  height: ${p => p.$h || '1rem'};
+  border-radius: ${p => p.$r || '8px'};
+  background: linear-gradient(90deg, var(--skeleton-base) 25%, var(--skeleton-shine) 50%, var(--skeleton-base) 75%);
+  background-size: 200% 100%;
+  animation: ${shimmer} 1.4s linear infinite;
+  flex-shrink: 0;
 `;

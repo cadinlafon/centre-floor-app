@@ -1,5 +1,20 @@
 {
   "projects": {
     "default": "centerfloorfitness"
+  },
+  "targets": {
+    "centerfloorfitness": {
+      "hosting": {
+        "live": [
+          "live-centrefloor"
+        ],
+        "main": [
+          "centerfloorfitness"
+        ],
+        "admin": [
+          "admin-elanfitness"
+        ]
+      }
+    }
   }
 }

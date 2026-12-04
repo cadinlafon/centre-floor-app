@@ -4,9 +4,9 @@ import {
   collection, doc, getDocs, addDoc, updateDoc, query, where, orderBy,
   arrayUnion, arrayRemove, serverTimestamp,
 } from 'firebase/firestore';
+import { announce } from '../lib/notify';
 import { db } from '../lib/firebase';
 import { toDate } from '../utils/dates';
-import { triggerNotification } from '../utils/notifyServer';
 
 // ─── Styles ──────────────────────────────────────────────────────────────────
 
@@ -164,8 +164,8 @@ const CommentSendBtn = styled.button`
 // ─── Constants ────────────────────────────────────────────────────────────────
 
 const BUG_SEVERITIES = ['Low', 'Medium', 'High', 'Critical'];
-const BUG_PAGES = ['Home', 'Schedule', 'Class Chat', 'Mon/Wed Chat', 'Tue/Thu Chat', 'Announcements', 'Account', 'Login / Sign Up', 'Admin Panel', 'Other'];
-const FEATURE_CATEGORIES = ['Chat', 'Schedule', 'Announcements', 'UI / Design', 'Admin Tools', 'Notifications', 'New Feature', 'Other'];
+const BUG_PAGES = ['Home', 'Schedule', 'Class Chat', 'Notices', 'Live', 'Account', 'Login / Sign Up', 'Admin Panel', 'Other'];
+const FEATURE_CATEGORIES = ['Chat', 'Schedule', 'Notices', 'Live classes', 'UI / Design', 'Admin Tools', 'New Feature', 'Other'];
 
 const BUG_STATUS_LABELS = {
   'new': 'New', 'inspecting': 'Inspecting Issue',
@@ -295,7 +295,7 @@ export default function ReportAndSuggest({ userProfile }) {
     if (!bugTitle.trim() || !bugDetails.trim()) return;
     setBugSubmitting(true);
     try {
-      await addDoc(collection(db, 'bugReports'), {
+      const bugRef = await addDoc(collection(db, 'bugReports'), {
         title: bugTitle.trim(),
         details: bugDetails.trim(),
         severity: bugSeverity,
@@ -305,11 +305,7 @@ export default function ReportAndSuggest({ userProfile }) {
         status: 'new',
         createdAt: serverTimestamp(),
       });
-      await triggerNotification('bug-feature-submitted', {
-        kind: 'bug',
-        title: bugTitle.trim(),
-        authorName: userProfile?.name || 'Student',
-      });
+      announce('/admin-event', { type: 'bug-report', id: bugRef.id });
       setBugTitle(''); setBugDetails(''); setBugSeverity('Medium'); setBugPage('');
       setBugSubmitted(true);
       setShowBugForm(false);
@@ -325,7 +321,7 @@ export default function ReportAndSuggest({ userProfile }) {
     if (!featTitle.trim() || !featDetails.trim()) return;
     setFeatSubmitting(true);
     try {
-      await addDoc(collection(db, 'featureSuggestions'), {
+      const featRef = await addDoc(collection(db, 'featureSuggestions'), {
         category: featCategory,
         title: featTitle.trim(),
         details: featDetails.trim(),
@@ -336,11 +332,7 @@ export default function ReportAndSuggest({ userProfile }) {
         upvotes: [],
         createdAt: serverTimestamp(),
       });
-      await triggerNotification('bug-feature-submitted', {
-        kind: 'feature',
-        title: featTitle.trim(),
-        authorName: userProfile?.name || 'Student',
-      });
+      announce('/admin-event', { type: 'feature-suggestion', id: featRef.id });
       setFeatCategory('New Feature'); setFeatTitle(''); setFeatDetails(''); setFeatHelps('');
       setFeatSubmitted(true);
       setShowFeatureForm(false);

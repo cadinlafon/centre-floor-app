@@ -9,27 +9,156 @@ service cloud.firestore {
         get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role in ['admin', 'superadmin'];
     }
     function isOwner(uid) { return isSignedIn() && request.auth.uid == uid; }
-
-    match /users/{uid} {
-      allow get: if resource.data.status == 'approved' || isOwner(uid) || isAdmin();
-      allow list: if isAdmin();
-      allow create, update: if isOwner(uid) || isAdmin();
-      allow delete: if isAdmin();
+    // Signed in is NOT the same as a member: anyone can create a Firebase Auth account.
+    // Member content requires a profile an admin (or the server) has approved.
+    function isApproved() {
+      return isSignedIn() &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        (get(/databases/$(database)/documents/users/$(request.auth.uid)).data.status == 'approved' ||
+         get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role in ['admin', 'superadmin']);
+    }
+    function isSuperAdmin() {
+      return isSignedIn() &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'superadmin';
+    }
+    // Who may run live classes: every admin, unless a superadmin has named specific
+    // managers in liveSettings/admin (then only those admins, plus superadmins).
+    function canManageLive() {
+      return isAdmin() && (
+        isSuperAdmin() ||
+        !exists(/databases/$(database)/documents/liveSettings/admin) ||
+        get(/databases/$(database)/documents/liveSettings/admin).data.get('managers', []).size() == 0 ||
+        request.auth.uid in get(/databases/$(database)/documents/liveSettings/admin).data.get('managers', [])
+      );
     }
 
+    match /users/{uid} {
+      // Fields that decide what someone can access. Only admins (or the server) change them.
+      function accessFields() { return ['role', 'status', 'class', 'membership', 'registeredVia', 'inviteToken']; }
+      // Self-signup from an emailed invite (SetPassword): the invite must be pending, unexpired
+      // and addressed to this account's email, and the profile must be exactly what it grants.
+      function validInviteSignup() {
+        let d = request.resource.data;
+        let path = /databases/$(database)/documents/invites/$(d.inviteToken);
+        return d.keys().hasOnly(['name', 'email', 'role', 'class', 'status', 'passwordSetAt', 'inviteToken'])
+          && d.inviteToken is string && exists(path)
+          && get(path).data.status == 'pending'
+          && get(path).data.expiresAt > request.time
+          && request.auth.token.email != null
+          && get(path).data.email.lower() == request.auth.token.email.lower()
+          && d.email == get(path).data.email
+          && d.role == 'student' && d.status == 'approved' && d.class == get(path).data.class;
+      }
+      allow get: if isOwner(uid) || isAdmin() || (isApproved() && resource.data.status == 'approved');
+      allow list: if isAdmin();
+      allow create: if isAdmin() || (isOwner(uid) && validInviteSignup());
+      allow update: if isAdmin() || (isOwner(uid) && !request.resource.data.diff(resource.data).affectedKeys().hasAny(accessFields()));
+      allow delete: if isAdmin();
+
+      // Personal notes a member jots down during a live class — theirs alone.
+      match /liveNotes/{sessionId} {
+        allow read, write: if isOwner(uid);
+      }
+    }
+
+    // Register → request access (anyone). Approval and joining happen in the `access` function.
+    // signupInvites (the one-time join links) have no rule here, so no browser can touch them.
+    // Élan Admin → Registration: open/closed, and which options people can pick.
+    // When it says an option isn't open (grayed out or hidden), new requests for it are refused.
+    function registrationAllows(d) {
+      return !exists(/databases/$(database)/documents/registrationSettings/public)
+        || registrationConfigAllows(get(/databases/$(database)/documents/registrationSettings/public).data, d);
+    }
+    function registrationConfigAllows(cfg, d) {
+      return cfg.get('open', true) != false
+        && (!('options' in cfg) || (d.get('optionId', '') in cfg.options && optionAllows(cfg.options[d.optionId], d)));
+    }
+    function optionAllows(o, d) {
+      return o.get('status', 'open') == 'open' && o.get('access', d.get('type', 'studio')) == d.get('type', 'studio');
+    }
     match /accessRequests/{id} {
-      allow create: if request.resource.data.keys().hasAll(['name','email','status']) && request.resource.data.status == 'pending';
+      allow create: if request.resource.data.keys().hasAll(['name','email','status'])
+        && request.resource.data.keys().hasOnly(['name', 'email', 'status', 'type', 'class', 'preferredPlanId', 'requestedAt', 'optionId', 'optionName'])
+        && request.resource.data.status == 'pending'
+        && request.resource.data.name is string && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 120
+        && request.resource.data.email is string && request.resource.data.email.size() <= 200
+        && request.resource.data.get('type', 'studio') in ['studio', 'online', 'free']
+        && request.resource.data.get('class', 'monwed') in ['monwed', 'tuethu', 'both', 'online']
+        && (!('optionId' in request.resource.data) || (request.resource.data.optionId is string && request.resource.data.optionId.size() <= 40))
+        && (!('optionName' in request.resource.data) || (request.resource.data.optionName is string && request.resource.data.optionName.size() <= 80))
+        && registrationAllows(request.resource.data);
       allow get, list, update, delete: if isAdmin();
+    }
+    match /registrationSettings/public {
+      allow get: if true;
+      allow write: if isAdmin();
     }
 
     match /invites/{token} {
       allow get: if true;
       allow list, create, delete: if isAdmin();
-      allow update: if isAdmin() || (isSignedIn() && resource.data.status == 'pending' && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status']) && request.resource.data.status == 'used');
+      allow update: if isAdmin() || (isSignedIn() && resource.data.status == 'pending'
+        && request.auth.token.email != null && resource.data.email.lower() == request.auth.token.email.lower()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status']) && request.resource.data.status == 'used');
+    }
+
+    // ── Notices (cards on Home) and Popups (Admin → Popups) ────────────────────
+    // Ported from the Palouse Fellowship app. Notices are for members; popups can
+    // also show to signed-out visitors (audience "Guests"), so anyone may read them.
+    match /notices/{id} {
+      allow get, list: if isApproved();
+      allow create, update, delete: if isAdmin();
+    }
+    match /popupSettings/{id} {
+      allow get: if true;
+      allow write: if isAdmin();
+    }
+    match /popups/{id} {
+      allow get, list: if true;
+      allow create, update, delete: if isAdmin();
+    }
+    // Answers to a notice's or popup's form/poll. People submit their own; only admins read.
+    function validSubmission(idField) {
+      let d = request.resource.data;
+      return d.keys().hasOnly([idField, 'createdAt', 'userId', 'userEmail', 'answers', 'inputType', 'value', 'values'])
+        && d[idField] is string && d.createdAt == request.time
+        && ((request.auth == null && d.userId == null) || (request.auth != null && d.userId == request.auth.uid))
+        && (!('value' in d) || (d.value is string && d.value.size() <= 4000))
+        && (!('answers' in d) || (d.answers is list && d.answers.size() <= 30));
+    }
+    match /noticeSubmissions/{id} {
+      allow create: if isApproved() && validSubmission('noticeId');
+      allow get, list, delete: if isAdmin();
+    }
+    match /popupSubmissions/{id} {
+      allow create: if validSubmission('popupId');
+      allow get, list, delete: if isAdmin();
+    }
+    // Views / button clicks for the admin Stats panels.
+    match /contentEvents/{id} {
+      allow create: if isSignedIn() && request.resource.data.userId == request.auth.uid
+        && request.resource.data.keys().hasOnly(['event', 'userId', 'email', 'noticeId', 'noticeTitle', 'popupId', 'popupName', 'buttonText', 'via', 'createdAt'])
+        && request.resource.data.createdAt == request.time;
+      allow get, list: if isAdmin();
+    }
+
+    // How much of each video a member watched (lib/watchStats.js). Members write only
+    // their own record; they read their own; admins read everyone's (Video Stats).
+    match /videoViews/{id} {
+      allow get, list: if isAdmin() || (isSignedIn() && resource.data.uid == request.auth.uid);
+      allow create, update: if isApproved() && request.resource.data.uid == request.auth.uid
+        && id == request.resource.data.videoId + '_' + request.auth.uid
+        && request.resource.data.keys().hasOnly(['videoId', 'videoTitle', 'uid', 'duration', 'maxPosition', 'lastPosition', 'watchedSeconds', 'plays', 'completed', 'firstWatchedAt', 'lastWatchedAt']);
+      allow delete: if isAdmin();
+    }
+    // A member's own live-class attendance across all classes (their Stats page).
+    match /{path=**}/attendees/{aid} {
+      allow list: if isSignedIn() && resource.data.uid == request.auth.uid;
     }
 
     match /announcements/{id} {
-      allow get, list: if isSignedIn();
+      allow get, list: if isApproved();
       allow create, update, delete: if isAdmin();
     }
     match /pushAlerts/{id} { allow get, list, create, update, delete: if isAdmin(); }
@@ -37,59 +166,369 @@ service cloud.firestore {
     // Chat messages. Students may create their own messages, edit/delete their own
     // messages, and reply/attach data when creating. Admins may moderate all messages.
     match /messages/{id} {
-      allow get, list: if isSignedIn();
-      allow create: if isSignedIn() && request.resource.data.senderId == request.auth.uid;
-      allow update: if isSignedIn() &&
+      allow get, list: if isApproved();
+      // "X pinned a message to the board" lines (type 'system') come only from admins.
+      allow create: if isApproved() && request.resource.data.senderId == request.auth.uid
+        && (request.resource.data.get('type', 'message') != 'system' || isAdmin());
+      allow update: if isApproved() &&
         ((resource.data.senderId == request.auth.uid &&
           request.resource.data.diff(resource.data).affectedKeys().hasOnly(['text','edited','editedAt'])) ||
          (isAdmin() &&
-          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['text','edited','editedAt','pinned'])));
-      allow delete: if isSignedIn() && (resource.data.senderId == request.auth.uid || isAdmin());
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['text','edited','editedAt','pinned','pinnedAt','pinnedBy','pinnedByName'])));
+      allow delete: if isApproved() && (resource.data.senderId == request.auth.uid || isAdmin());
     }
 
     // One reaction document per user/message. The deterministic ID prevents duplicates.
+    // Threads hang off a chat message (one per message, id = the message id). Admins can
+    // hide a thread — members then can't read it at all — or delete it.
+    match /chatThreads/{tid} {
+      // (get also allows a missing thread, so a member can check before starting one)
+      allow get: if isAdmin() || (isApproved() && (resource == null || resource.data.hidden == false));
+      allow list: if isAdmin() || (isApproved() && resource.data.hidden == false);
+      allow create: if isApproved() && tid == request.resource.data.rootMessageId
+        && request.resource.data.createdBy == request.auth.uid
+        && request.resource.data.hidden == false && request.resource.data.replyCount == 0;
+      // Anyone in the thread bumps the counter when they reply; only admins change anything else.
+      allow update: if isAdmin() || (isApproved() && resource.data.hidden == false
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['replyCount', 'lastReplyAt', 'lastReplyBy'])
+        && request.resource.data.replyCount == resource.data.replyCount + 1);
+      allow delete: if isAdmin();
+      match /replies/{rid} {
+        function threadVisible() { return get(/databases/$(database)/documents/chatThreads/$(tid)).data.hidden == false; }
+        allow get, list: if isAdmin() || (isApproved() && threadVisible());
+        allow create: if isApproved() && (isAdmin() || threadVisible())
+          && request.resource.data.senderId == request.auth.uid
+          && request.resource.data.text is string && request.resource.data.text.size() > 0 && request.resource.data.text.size() <= 2000;
+        allow update: if false;
+        allow delete: if isAdmin() || (isApproved() && resource.data.senderId == request.auth.uid);
+      }
+    }
+
+    // Files and links admins share with the class (Shared in the chat toolbar).
+    match /chatShared/{id} {
+      allow get, list: if isApproved();
+      allow create, update, delete: if isAdmin();
+    }
+
     match /messageReactions/{id} {
-      allow get, list: if isSignedIn();
-      allow create: if isSignedIn() && request.resource.data.userId == request.auth.uid;
-      allow update: if isSignedIn() && resource.data.userId == request.auth.uid && request.resource.data.userId == request.auth.uid;
-      allow delete: if isSignedIn() && resource.data.userId == request.auth.uid;
+      allow get, list: if isApproved();
+      allow create: if isApproved() && request.resource.data.userId == request.auth.uid;
+      allow update: if isApproved() && resource.data.userId == request.auth.uid && request.resource.data.userId == request.auth.uid;
+      allow delete: if isApproved() && resource.data.userId == request.auth.uid;
     }
 
     match /savedMessages/{id} {
-      allow get, list: if isSignedIn() && (resource.data.uid == request.auth.uid || isAdmin());
-      allow create: if isSignedIn() && request.resource.data.uid == request.auth.uid;
-      allow update: if isSignedIn() && resource.data.uid == request.auth.uid;
-      allow delete: if isSignedIn() && (resource.data.uid == request.auth.uid || isAdmin());
+      allow get, list: if isApproved() && (resource.data.uid == request.auth.uid || isAdmin());
+      allow create: if isApproved() && request.resource.data.uid == request.auth.uid;
+      allow update: if isApproved() && resource.data.uid == request.auth.uid;
+      allow delete: if isApproved() && (resource.data.uid == request.auth.uid || isAdmin());
     }
 
     match /messageReads/{id} {
-      allow get, list: if isSignedIn();
-      allow create, update: if isSignedIn() && request.resource.data.userId == request.auth.uid;
-      allow delete: if isSignedIn() && resource.data.userId == request.auth.uid;
+      allow get, list: if isApproved();
+      allow create, update: if isApproved() && request.resource.data.userId == request.auth.uid;
+      allow delete: if isApproved() && resource.data.userId == request.auth.uid;
     }
 
     match /chatTyping/{id} {
-      allow get, list: if isSignedIn();
-      allow create, update: if isSignedIn() && request.resource.data.userId == request.auth.uid;
-      allow delete: if isSignedIn() && resource.data.userId == request.auth.uid;
+      allow get, list: if isApproved();
+      allow create, update: if isApproved() && request.resource.data.userId == request.auth.uid;
+      allow delete: if isApproved() && resource.data.userId == request.auth.uid;
     }
 
-    match /classChangeRequests/{id} { allow get, list: if isSignedIn() && (resource.data.uid == request.auth.uid || isAdmin()); allow create: if isSignedIn() && request.resource.data.uid == request.auth.uid; allow update, delete: if isAdmin() || (isSignedIn() && resource.data.uid == request.auth.uid); }
+    match /classChangeRequests/{id} { allow get, list: if isApproved() && (resource.data.uid == request.auth.uid || isAdmin()); allow create: if isApproved() && request.resource.data.uid == request.auth.uid; allow update, delete: if isAdmin() || (isApproved() && resource.data.uid == request.auth.uid); }
     match /accountRemovalRequests/{id} { allow create: if isSignedIn() && request.resource.data.uid == request.auth.uid; allow get, list, update, delete: if isAdmin(); }
-    match /bugReports/{id} { allow get, list: if isSignedIn(); allow create: if isSignedIn() && request.resource.data.authorId == request.auth.uid; allow update, delete: if isAdmin(); }
+    match /bugReports/{id} { allow get, list: if isApproved(); allow create: if isApproved() && request.resource.data.authorId == request.auth.uid; allow update, delete: if isAdmin(); }
     match /featureSuggestions/{id} {
-      allow get, list: if isSignedIn();
-      allow create: if isSignedIn() && request.resource.data.authorId == request.auth.uid;
-      allow update: if isSignedIn() && (resource.data.authorId == request.auth.uid || isAdmin() || (resource.data.authorId != request.auth.uid && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['upvotes']) && ((request.resource.data.upvotes.hasAll(resource.data.upvotes) && request.resource.data.upvotes.removeAll(resource.data.upvotes) == [request.auth.uid]) || (resource.data.upvotes.hasAll(request.resource.data.upvotes) && resource.data.upvotes.removeAll(request.resource.data.upvotes) == [request.auth.uid]))));
+      allow get, list: if isApproved();
+      allow create: if isApproved() && request.resource.data.authorId == request.auth.uid;
+      allow update: if isApproved() && (resource.data.authorId == request.auth.uid || isAdmin() || (resource.data.authorId != request.auth.uid && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['upvotes']) && ((request.resource.data.upvotes.hasAll(resource.data.upvotes) && request.resource.data.upvotes.removeAll(resource.data.upvotes) == [request.auth.uid]) || (resource.data.upvotes.hasAll(request.resource.data.upvotes) && resource.data.upvotes.removeAll(request.resource.data.upvotes) == [request.auth.uid]))));
       allow delete: if isAdmin();
     }
-    match /bugReportComments/{id} { allow get, list: if isSignedIn(); allow create: if isSignedIn() && request.resource.data.authorId == request.auth.uid; allow update, delete: if isAdmin(); }
-    match /featureSuggestionComments/{id} { allow get, list: if isSignedIn(); allow create: if isSignedIn() && request.resource.data.authorId == request.auth.uid; allow update, delete: if isAdmin(); }
-    match /workouts/{id} { allow get, list: if isSignedIn(); allow create, update, delete: if isAdmin(); }
-    match /videos/{id} { allow get, list: if isSignedIn(); allow create, update, delete: if isAdmin(); }
+    match /bugReportComments/{id} { allow get, list: if isApproved(); allow create: if isApproved() && request.resource.data.authorId == request.auth.uid; allow update, delete: if isAdmin(); }
+    match /featureSuggestionComments/{id} { allow get, list: if isApproved(); allow create: if isApproved() && request.resource.data.authorId == request.auth.uid; allow update, delete: if isAdmin(); }
+    match /workouts/{id} { allow get, list: if isApproved(); allow create, update, delete: if isAdmin(); }
+    match /videos/{id} { allow get, list: if isApproved(); allow create, update, delete: if isAdmin(); }
     match /system_settings/{key} { allow get, list, create, update, delete: if isAdmin(); }
     match /homeMessages/{id} { allow get, list, create, update, delete: if isAdmin(); }
     match /threads/{id} { allow get, list, create, update, delete: if isAdmin(); match /{document=**} { allow get, list, create, update, delete: if isAdmin(); } }
+    // ─────────────────────────────────────────────────────────────────────────
+    // Live classes. Session docs hold no secrets; who may actually watch is enforced
+    // by the `live` function, which only issues watch tokens to authorized members.
+    // Everything inside a class (chat, questions, polls…) is open only to people the
+    // SERVER has recorded as having joined it (attendees/{uid}) and to live managers.
+    // ─────────────────────────────────────────────────────────────────────────
+    match /liveSessions/{id} {
+      allow get, list: if isApproved();
+      allow create, update, delete: if canManageLive();
+
+      // True once the server has recorded this person as having joined the class.
+      function joined() {
+        return isSignedIn() &&
+          exists(/databases/$(database)/documents/liveSessions/$(id)/attendees/$(request.auth.uid));
+      }
+      function session() { return get(/databases/$(database)/documents/liveSessions/$(id)).data; }
+      // Chat is on, and this person hasn't been muted by a moderator.
+      function mayChat() {
+        return session().get('chatEnabled', true) != false &&
+          !(request.auth.uid in session().get('mutedUids', []));
+      }
+      function myName() { return get(/databases/$(database)/documents/users/$(request.auth.uid)).data.name; }
+      function isMember() { return canManageLive() || joined(); }
+
+      // Written ONLY by the `live` function (Admin SDK) when someone presses Join.
+      match /attendees/{uid} {
+        allow get: if isOwner(uid) || canManageLive();
+        allow list: if canManageLive();
+        allow write: if false;
+      }
+
+      // Each viewer's playback heartbeat (state, quality, buffering…) — feeds the
+      // admin "member playback monitor" and the analytics.
+      match /viewers/{uid} {
+        allow get: if isOwner(uid) || canManageLive();
+        allow list: if canManageLive();
+        allow create, update: if joined() && isOwner(uid)
+          && request.resource.data.keys().hasOnly(['uid', 'name', 'state', 'quality', 'bufferCount', 'errorCount',
+               'reconnects', 'bitrateKbps', 'latencyMs', 'audioOk', 'lowData', 'audioOnly', 'watchedMs', 'device',
+               'lastSeen', 'joinedAt'])
+          && request.resource.data.uid == request.auth.uid
+          && request.resource.data.state in ['waiting', 'connecting', 'playing', 'buffering', 'reconnecting', 'error']
+          && request.resource.data.lastSeen == request.time;
+        allow delete: if isOwner(uid) || canManageLive();
+      }
+
+      // Class chat.
+      match /comments/{commentId} {
+        allow get, list: if isMember();
+        allow create: if (canManageLive() || (joined() && mayChat()))
+          && request.resource.data.keys().hasOnly(['uid', 'name', 'text', 'isAdmin', 'createdAt'])
+          && request.resource.data.uid == request.auth.uid
+          && request.resource.data.name == myName()
+          && request.resource.data.isAdmin == isAdmin()
+          && request.resource.data.text is string
+          && request.resource.data.text.size() > 0
+          && request.resource.data.text.size() <= 300
+          && request.resource.data.createdAt == request.time;
+        allow delete: if canManageLive() || (isSignedIn() && resource.data.uid == request.auth.uid);
+        allow update: if false;
+      }
+
+      // "Ask the instructor" — a separate list the instructor can work through.
+      match /questions/{qid} {
+        allow get, list: if isMember();
+        allow create: if joined() && mayChat() && session().get('questionsEnabled', true) != false
+          && request.resource.data.keys().hasOnly(['uid', 'name', 'text', 'status', 'createdAt'])
+          && request.resource.data.uid == request.auth.uid
+          && request.resource.data.name == myName()
+          && request.resource.data.status == 'open'
+          && request.resource.data.text is string
+          && request.resource.data.text.size() > 0
+          && request.resource.data.text.size() <= 300
+          && request.resource.data.createdAt == request.time;
+        allow update: if canManageLive()
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'answer', 'answeredAt'])
+          && request.resource.data.status in ['open', 'answered', 'dismissed'];
+        allow delete: if canManageLive() || (isSignedIn() && resource.data.uid == request.auth.uid);
+      }
+
+      // Emoji reactions.
+      match /reactions/{rid} {
+        allow get, list: if isMember();
+        allow create: if joined()
+          && request.resource.data.keys().hasOnly(['uid', 'name', 'emoji', 'createdAt'])
+          && request.resource.data.uid == request.auth.uid
+          && request.resource.data.emoji in ['👏', '❤️', '🔥', '💪', '😮', '😂']
+          && request.resource.data.createdAt == request.time;
+        allow update: if false;
+        allow delete: if canManageLive();
+      }
+
+      // Raised hands — one doc per person, so raising twice just updates it.
+      match /hands/{uid} {
+        allow get, list: if isOwner(uid) || canManageLive();
+        allow create, update: if joined() && isOwner(uid)
+          && request.resource.data.keys().hasOnly(['uid', 'name', 'raised', 'at'])
+          && request.resource.data.uid == request.auth.uid
+          && request.resource.data.raised is bool
+          && request.resource.data.at == request.time;
+        allow delete: if isOwner(uid) || canManageLive();
+      }
+
+      // Instructor-created polls; each member can vote once.
+      match /polls/{pid} {
+        allow get, list: if isMember();
+        allow create, update, delete: if canManageLive();
+
+        match /votes/{uid} {
+          allow get, list: if isMember();
+          allow create: if joined() && isOwner(uid)
+            && get(/databases/$(database)/documents/liveSessions/$(id)/polls/$(pid)).data.status == 'open'
+            && request.resource.data.keys().hasOnly(['uid', 'option', 'createdAt'])
+            && request.resource.data.uid == request.auth.uid
+            && request.resource.data.option is int
+            && request.resource.data.option >= 0
+            && request.resource.data.option < get(/databases/$(database)/documents/liveSessions/$(id)/polls/$(pid)).data.options.size()
+            && request.resource.data.createdAt == request.time;
+          allow update, delete: if false;
+        }
+      }
+
+      // Post-class star rating / feedback.
+      match /feedback/{uid} {
+        allow get: if isOwner(uid) || canManageLive();
+        allow list: if canManageLive();
+        allow create, update: if joined() && isOwner(uid)
+          && request.resource.data.keys().hasOnly(['uid', 'name', 'rating', 'comment', 'createdAt'])
+          && request.resource.data.uid == request.auth.uid
+          && request.resource.data.rating is int
+          && request.resource.data.rating >= 1 && request.resource.data.rating <= 5
+          && request.resource.data.get('comment', '').size() <= 300
+          && request.resource.data.createdAt == request.time;
+        allow delete: if canManageLive();
+      }
+
+      // "Report a playback problem".
+      match /issues/{iid} {
+        allow get, list: if canManageLive();
+        allow create: if joined()
+          && request.resource.data.keys().hasOnly(['uid', 'name', 'kind', 'details', 'state', 'quality', 'createdAt'])
+          && request.resource.data.uid == request.auth.uid
+          && request.resource.data.kind in ['video', 'audio', 'sync', 'connect', 'other']
+          && request.resource.data.details.size() <= 300
+          && request.resource.data.createdAt == request.time;
+        allow update: if false;
+        allow delete: if canManageLive();
+      }
+
+      // Live captions written by the broadcaster's device.
+      match /captions/{cid} {
+        allow get, list: if isMember();
+        allow create: if canManageLive()
+          && request.resource.data.text is string && request.resource.data.text.size() <= 240;
+        allow update: if false;
+        allow delete: if canManageLive();
+      }
+
+      // Join / leave log, written only by the `live` function.
+      match /events/{eid} {
+        allow get, list: if canManageLive();
+        allow write: if false;
+      }
+
+      // Broadcaster measurements (bitrate, fps, viewers…) sampled during the class.
+      match /stats/{sid} {
+        allow get, list: if canManageLive();
+        allow create: if canManageLive();
+        allow update: if false;
+        allow delete: if canManageLive();
+      }
+    }
+
+    // Settings. "public" is what every member's app may read (maintenance notice, feature switches);
+    // "admin" is for live managers. Only a superadmin can change WHO the managers are.
+    match /liveSettings/public {
+      allow get: if isApproved();
+      allow write: if canManageLive();
+    }
+    match /liveSettings/admin {
+      allow get: if canManageLive();
+      // Anyone who may run live classes can create it — as long as it doesn't name managers (that stays a superadmin decision).
+      allow create: if isSuperAdmin() || (canManageLive() && request.resource.data.get('managers', []).size() == 0);
+      allow update: if isSuperAdmin() ||
+        (canManageLive() && request.resource.data.get('managers', []) == resource.data.get('managers', []));
+      allow delete: if isSuperAdmin();
+    }
+
+    // Admin actions and technical events (also written by the `live` function).
+    match /liveActivity/{aid} {
+      allow get, list: if canManageLive();
+      allow create: if canManageLive()
+        && request.resource.data.actorId == request.auth.uid
+        && request.resource.data.at == request.time;
+      allow update, delete: if false;
+    }
+
+    match /liveRecordings/{rid} {
+      allow get, list, create, update, delete: if canManageLive();
+    }
+
+    // Written by the scheduled health check only.
+    match /liveHealth/{hid} {
+      allow get, list: if canManageLive();
+      allow write: if false;
+    }
+
+    match /instructors/{iid} {
+      allow get, list: if isApproved();
+      allow create, update, delete: if canManageLive();
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // Billing. Prices and public settings are readable by anyone (the landing page
+    // shows them before sign-in). A member's billing, ledger and payments are theirs
+    // to read; ONLY the `billing` function (Admin SDK) writes them.
+    match /billingPlans/{planId} {
+      allow get, list: if true;
+      allow write: if isAdmin();
+    }
+    match /billingSettings/public {
+      allow get: if true;
+      allow write: if isAdmin();
+    }
+    match /billing/{uid} {
+      allow get: if isOwner(uid) || isAdmin();
+      allow list: if isAdmin();
+      allow write: if false;
+      match /ledger/{entry} {
+        allow get, list: if isOwner(uid) || isAdmin();
+        allow write: if false;
+      }
+    }
+    match /payments/{paymentId} {
+      allow get: if isAdmin() || (isSignedIn() && resource.data.uid == request.auth.uid);
+      allow list: if isAdmin() || (isSignedIn() && resource.data.uid == request.auth.uid);
+      allow write: if false;
+    }
+
+    // "Contact us" from the landing page — anyone may send one; only admins read them.
+    match /contactMessages/{id} {
+      allow create: if request.resource.data.keys().hasOnly(['name', 'email', 'message', 'status', 'createdAt'])
+        && request.resource.data.name is string && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 80
+        && request.resource.data.email is string && request.resource.data.email.size() <= 200
+        && request.resource.data.message is string && request.resource.data.message.size() > 0 && request.resource.data.message.size() <= 2000
+        && request.resource.data.status == 'new'
+        && request.resource.data.createdAt == request.time;
+      allow get, list, update, delete: if isAdmin();
+    }
+
+    // ── Notifications (sent by the Cloudflare "elan-notifications" Worker with a service account) ──
+    // Each person's in-app notifications: only they can read them, mark them read, or delete them.
+    match /notifications/{uid}/items/{id} {
+      allow get, list: if isOwner(uid);
+      allow update: if isOwner(uid)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read', 'readAt'])
+        && request.resource.data.read is bool;
+      allow delete: if isOwner(uid);
+    }
+    // Preferences are read here but written only through the Worker (it whitelists the fields).
+    match /notificationPrefs/{uid} {
+      allow get: if isOwner(uid);
+    }
+    // Delivery history — admins only (member devices never see admin events).
+    match /notificationEvents/{id} {
+      allow get, list: if isAdmin();
+    }
+    // Reminder intervals and admin alert switches. Worker-owned fields (cursors, *Pending) are off limits.
+    match /notificationSettings/{id} {
+      allow get: if isAdmin();
+      allow create, update: if isAdmin() && id == 'config'
+        && request.resource.data.diff(resource == null ? {} : resource.data).affectedKeys().hasOnly(['liveReminderMinutes', 'studioTimeZone', 'updatedAt', 'updatedBy'])
+        && (!('liveReminderMinutes' in request.resource.data) || (request.resource.data.liveReminderMinutes is list && request.resource.data.liveReminderMinutes.size() <= 4))
+        && (!('studioTimeZone' in request.resource.data) || (request.resource.data.studioTimeZone is string && request.resource.data.studioTimeZone.size() <= 64));
+    }
+    // notificationDevices, notificationOutbox, notificationQueue: server only (default deny below).
+
     match /{document=**} { allow read, write: if false; }
   }
 }

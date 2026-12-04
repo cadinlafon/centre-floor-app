@@ -5,7 +5,7 @@ import {
 import { db } from '../../lib/firebase';
 import styled from 'styled-components';
 import {
-  BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip,
+  XAxis, YAxis, CartesianGrid, Tooltip,
   ResponsiveContainer, LineChart, Line,
 } from 'recharts';
 
@@ -36,9 +36,6 @@ const ChartCard = styled.div`
 const EmptyState = styled.div`
   text-align: center; padding: 2.5rem 1rem; color: var(--text-muted); font-size: 0.875rem;
 `;
-
-const ROOMS = ['class-chat', 'mon-wed', 'tue-thu'];
-const ROOM_LABELS = { 'class-chat': 'Class Chat', 'mon-wed': 'Mon/Wed', 'tue-thu': 'Tue/Thu' };
 
 // Cache the expensive computed analytics in system_settings, so opening this
 // page repeatedly doesn't re-read the message history every time. Anyone can
@@ -71,15 +68,11 @@ async function computeFreshAnalytics() {
 
   const last14Days = getLastNDays(14);
   const dayBuckets = new Map(last14Days.map(d => [d.toDateString(), 0]));
-  const roomCounts = { 'class-chat': 0, 'mon-wed': 0, 'tue-thu': 0 };
 
   let todayMessages = 0;
   const todayStart = new Date(); todayStart.setHours(0, 0, 0, 0);
   const fourteenDaysAgo = last14Days[0];
 
-  // One flat-collection query replaces the old per-room subcollection loop —
-  // a single `messages` collection with a `room` field, not a Firestore
-  // subcollection per room.
   const recentSnap = await getDocs(
     query(collection(db, 'messages'), where('createdAt', '>=', Timestamp.fromDate(fourteenDaysAgo)))
   );
@@ -89,7 +82,6 @@ async function computeFreshAnalytics() {
     const ts = m.createdAt?.toDate ? m.createdAt.toDate() : new Date(m.createdAt);
     if (Number.isNaN(ts.getTime())) return;
     if (ts >= todayStart) todayMessages++;
-    if (roomCounts[m.room] !== undefined) roomCounts[m.room]++;
     const dayKey = new Date(ts.toDateString()).toDateString();
     if (dayBuckets.has(dayKey)) {
       dayBuckets.set(dayKey, dayBuckets.get(dayKey) + 1);
@@ -102,17 +94,12 @@ async function computeFreshAnalytics() {
       day: formatDayLabel(d),
       messages: dayBuckets.get(d.toDateString()) || 0,
     })),
-    messagesByRoom: ROOMS.map(room => ({
-      room: ROOM_LABELS[room],
-      messages: roomCounts[room],
-    })),
   };
 }
 
 export default function AdminAnalytics() {
   const [stats, setStats] = useState({ total: 0, todayMessages: 0, totalMessages: 0 });
   const [messagesByDay, setMessagesByDay] = useState([]);
-  const [messagesByRoom, setMessagesByRoom] = useState([]);
   const [loading, setLoading] = useState(true);
   const [lastUpdated, setLastUpdated] = useState(null);
   const [refreshing, setRefreshing] = useState(false);
@@ -128,7 +115,6 @@ export default function AdminAnalytics() {
         // Cache is fresh enough — use it, no expensive message reads needed.
         setStats(cacheData.stats);
         setMessagesByDay(cacheData.messagesByDay);
-        setMessagesByRoom(cacheData.messagesByRoom);
         setLastUpdated(updatedAt);
         return;
       }
@@ -138,7 +124,6 @@ export default function AdminAnalytics() {
       const fresh = await computeFreshAnalytics();
       setStats(fresh.stats);
       setMessagesByDay(fresh.messagesByDay);
-      setMessagesByRoom(fresh.messagesByRoom);
       setLastUpdated(new Date());
 
       await setDoc(doc(db, 'system_settings', CACHE_KEY), { ...fresh, updatedAt: Timestamp.now() });
@@ -210,29 +195,6 @@ export default function AdminAnalytics() {
                 />
                 <Line type="monotone" dataKey="messages" stroke="#d97706" strokeWidth={2.5} dot={{ r: 3, fill: '#d97706' }} />
               </LineChart>
-            </ResponsiveContainer>
-          )}
-        </ChartCard>
-      </Section>
-
-      <Section>
-        <SectionTitle>Messages by Room</SectionTitle>
-        <ChartCard>
-          {loading ? (
-            <EmptyState>Loading…</EmptyState>
-          ) : stats.totalMessages === 0 ? (
-            <EmptyState>No messages sent yet.</EmptyState>
-          ) : (
-            <ResponsiveContainer width="100%" height={200}>
-              <BarChart data={messagesByRoom} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
-                <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" />
-                <XAxis dataKey="room" tick={{ fontSize: 12, fill: 'var(--text-muted)' }} />
-                <YAxis tick={{ fontSize: 11, fill: 'var(--text-muted)' }} allowDecimals={false} />
-                <Tooltip
-                  contentStyle={{ background: 'var(--bg-card)', border: '1px solid var(--border)', borderRadius: 8, fontSize: 12 }}
-                />
-                <Bar dataKey="messages" fill="#78350f" radius={[6, 6, 0, 0]} />
-              </BarChart>
             </ResponsiveContainer>
           )}
         </ChartCard>

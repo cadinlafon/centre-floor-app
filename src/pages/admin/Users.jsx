@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react';
 import { collection, doc, getDocs, updateDoc } from 'firebase/firestore';
 import { db } from '../../lib/firebase';
 import { uidToToken } from '../../utils/tokens';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import styled from 'styled-components';
 
 // ─── Styles ──────────────────────────────────────────────────────────────────
@@ -84,7 +84,8 @@ const Empty = styled.div`
 const classLabel = c =>
   c === 'monwed' ? 'Mon/Wed' :
   c === 'tuethu' ? 'Tue/Thu' :
-  c === 'both'   ? 'Both' : '—';
+  c === 'both'   ? 'Both' :
+  c === 'online' ? 'Online' : '—';
 
 // ─── Component ────────────────────────────────────────────────────────────────
 
@@ -92,7 +93,9 @@ export default function AdminUsers() {
   const navigate = useNavigate();
   const [users, setUsers] = useState([]);
   const [search, setSearch] = useState('');
-  const [classFilter, setClassFilter] = useState('all');
+  // Deep links from the dashboard cards: ?class=monwed | ?role=admins
+  const [params] = useSearchParams();
+  const [classFilter, setClassFilter] = useState(params.get('role') === 'admins' ? 'admins' : params.get('class') || 'all');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
   const [togglingUid, setTogglingUid] = useState(null);
@@ -168,7 +171,8 @@ export default function AdminUsers() {
       u.name?.toLowerCase().includes(term) ||
       u.email?.toLowerCase().includes(term);
     const matchClass = classFilter === 'all' || u.class === classFilter ||
-      (classFilter === 'none' && !['monwed', 'tuethu', 'both'].includes(u.class));
+      (classFilter === 'admins' && ['admin', 'superadmin'].includes(u.role)) ||
+      (classFilter === 'none' && !['monwed', 'tuethu', 'both', 'online'].includes(u.class));
     return matchSearch && matchClass;
   });
 
@@ -189,7 +193,9 @@ export default function AdminUsers() {
           <option value="monwed">Mon / Wed</option>
           <option value="tuethu">Tue / Thu</option>
           <option value="both">Both</option>
+          <option value="online">Online only</option>
           <option value="none">No class assigned</option>
+          <option value="admins">Admins</option>
         </FilterSelect>
       </FiltersRow>
 
@@ -204,7 +210,7 @@ export default function AdminUsers() {
             const isAdmin = ['admin', 'superadmin'].includes(user.role);
             const token = uidToToken(user.uid);
             return (
-              <Card key={user.uid} onClick={() => navigate(`/admin/users/${token}`)}>
+              <Card key={user.uid} onClick={() => navigate(`/users/${token}`)}>
                 <PhotoCircle>
                   <img src={user.photoURL || '/icons/ProfilePlaceholder.png'} alt={user.name} />
                 </PhotoCircle>

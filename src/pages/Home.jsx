@@ -1,6 +1,12 @@
 import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import styled from 'styled-components';
+import { fetchUpcomingClasses } from '../lib/calendarFeed';
+import { useLiveSession } from '../hooks/useLiveSession';
+import { useNow } from '../hooks/useNow';
+import { formatCompact, pickUpcoming } from '../utils/countdown';
+import ScheduleTable from '../components/ScheduleTable';
+import NoticesCard from '../features/messaging/NoticesCard';
 
 const Page = styled.div`
   min-height: 100%;
@@ -43,17 +49,41 @@ const WelcomeOverlay = styled.div`
   h2 {
     font-family: Georgia, 'Times New Roman', serif;
     font-size: 1.4rem;
-    color: white;
+    color: black;
     text-shadow: 0 1px 4px rgba(0,0,0,0.4);
     margin: 0;
   }
 
   p {
     font-size: 0.85rem;
-    color: rgba(255,255,255,0.85);
-    text-shadow: 0 1px 3px rgba(0,0,0,0.3);
+    color: hsla(0, 83%, 5%, 0.85);
+    text-shadow: 0 1px 3px rgba(178, 119, 119, 0.3);
     margin: 0.1rem 0 0;
   }
+`;
+
+const LiveBanner = styled.button`
+  ${p => p.$scheduled && 'background: linear-gradient(135deg, #78350f 0%, #d97706 100%) !important; box-shadow: 0 6px 18px rgba(120, 53, 15, 0.25) !important;'}
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 0.85rem;
+  text-align: left;
+  border: none;
+  border-radius: 16px;
+  padding: 0.95rem 1.1rem;
+  margin-bottom: 1rem;
+  cursor: pointer;
+  color: white;
+  background: linear-gradient(135deg, #991b1b 0%, #dc2626 100%);
+  box-shadow: 0 6px 18px rgba(220, 38, 38, 0.28);
+
+  .dot { width: 10px; height: 10px; border-radius: 50%; background: white; flex-shrink: 0; animation: livePulse 1.3s ease-in-out infinite; }
+  .t { font-weight: 700; font-size: 0.95rem; }
+  .s { font-size: 0.78rem; opacity: 0.9; }
+  .go { margin-left: auto; font-weight: 700; font-size: 0.85rem; white-space: nowrap; }
+
+  @keyframes livePulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
 `;
 
 const Body = styled.div`
@@ -139,6 +169,7 @@ const QuickGrid = styled.div`
 `;
 
 const QuickBtn = styled.button`
+  position: relative;
   background: var(--bg-card);
   border: 1.5px solid var(--border);
   border-radius: 14px;
@@ -158,6 +189,18 @@ const QuickBtn = styled.button`
 
   span.icon { font-size: 1.4rem; }
 
+  span.badge {
+    position: absolute;
+    top: 8px;
+    right: 12px;
+    min-width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    background: #dc2626;
+    border: 2px solid var(--bg-card);
+    box-sizing: content-box;
+  }
+
   span.label {
     font-size: 0.7rem;
     font-weight: 600;
@@ -165,59 +208,6 @@ const QuickBtn = styled.button`
     text-align: center;
     line-height: 1.2;
   }
-`;
-
-const PlaceholderCard = styled.div`
-  background: var(--bg-card);
-  border: 1.5px dashed var(--border);
-  border-radius: 16px;
-  padding: 1.25rem;
-  display: flex;
-  align-items: center;
-  gap: 1rem;
-  opacity: 0.7;
-  margin-bottom: 0.75rem;
-`;
-
-const PlaceholderIcon = styled.div`
-  width: 44px;
-  height: 44px;
-  border-radius: 12px;
-  background: var(--bg-secondary);
-  border: 1.5px dashed var(--border);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 1.3rem;
-  flex-shrink: 0;
-`;
-
-const PlaceholderText = styled.div`
-  h4 {
-    font-size: 0.9rem;
-    font-weight: 600;
-    color: var(--text-secondary);
-    margin: 0 0 0.15rem;
-  }
-  p {
-    font-size: 0.78rem;
-    color: var(--text-muted);
-    margin: 0;
-  }
-`;
-
-const ComingSoonTag = styled.span`
-  margin-left: auto;
-  font-size: 0.65rem;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-  color: var(--text-muted);
-  border: 1px solid var(--border);
-  border-radius: 20px;
-  padding: 0.15rem 0.5rem;
-  white-space: nowrap;
-  flex-shrink: 0;
 `;
 
 // ─── Calendar Helpers ─────────────────────────────────────────────────────────
@@ -273,62 +263,38 @@ function buildScheduleStatus(event) {
   return null;
 }
 
-function getCalendarFunctionUrl() {
-  const fromEnv = import.meta.env.VITE_CALENDAR_FUNCTION_URL;
-  return typeof fromEnv === 'string' && fromEnv.trim() ? fromEnv.trim() : '/.netlify/functions/calendar';
-}
-
-async function fetchNextEvent() {
-  const response = await fetch(getCalendarFunctionUrl());
-  const text = await response.text();
-
-  if (!response.ok || !text) {
-    return null;
-  }
-
-  const contentType = response.headers.get('content-type') || '';
-  if (contentType.includes('text/html') || contentType.includes('text/plain')) {
-    return null;
-  }
-
-  try {
-    const data = JSON.parse(text);
-    return data?.event || null;
-  } catch (error) {
-    console.warn('Calendar response was not valid JSON:', error.message);
-    return null;
-  }
-}
 
 // ─── Component ────────────────────────────────────────────────────────────────
 
 export default function Home({ userProfile }) {
   const [scheduleStatus, setScheduleStatus] = useState(null);
   const [calendarLoading, setCalendarLoading] = useState(true);
+  const [feed, setFeed] = useState({ classes: null, timeZone: null, failed: false }); // schedule table
   const navigate = useNavigate();
+  const { live: liveSession, scheduledList } = useLiveSession({ profile: userProfile });
+  const nowMs = useNow(1000, scheduledList.length > 0); // only ticks while a class is scheduled
+  const upcoming = pickUpcoming(scheduledList, nowMs);
 
   const firstName = userProfile?.name?.split(' ')[0] || 'there';
-
-  const classPath = userProfile?.class === 'tuethu' ? '/tue-thu' :
-                    userProfile?.class === 'both' ? '/mon-wed' : '/mon-wed';
-  const classLabel = userProfile?.class === 'tuethu' ? 'Tue/Thu' : 'Mon/Wed';
 
   const quickLinks = [
     { icon: '📅', label: 'Schedule', path: '/schedule' },
     { icon: '💬', label: 'Class Chat', path: '/class-chat' },
-    { icon: '📢', label: 'Updates', path: '/announcement' },
-    { icon: '🌿', label: classLabel, path: classPath },
+    { icon: '🔴', label: 'Live', path: '/live' },
     { icon: '🎬', label: 'Videos', path: '/videos' },
   ];
 
   useEffect(() => {
     async function load() {
       try {
-        const event = await fetchNextEvent();
-        setScheduleStatus(buildScheduleStatus(event));
+        // One request feeds both the "Next class" card and the schedule table.
+        const { upcoming, timeZone, failed } = await fetchUpcomingClasses({ limit: 10 });
+        setScheduleStatus(buildScheduleStatus(upcoming[0] || null));
+        setFeed({ classes: upcoming, timeZone, failed });
       } catch (err) {
         console.error('Calendar error:', err);
         setScheduleStatus(null);
+        setFeed({ classes: [], timeZone: null, failed: true });
       } finally {
         setCalendarLoading(false);
       }
@@ -344,11 +310,37 @@ export default function Home({ userProfile }) {
         <img src="/banners/Banner.png" alt="Centre Floor" />
         <WelcomeOverlay>
           <h2>Welcome back, {firstName}!</h2>
-          <p>Centre Floor Fitness</p>
+          <p> Èlan Fitness Method</p>
         </WelcomeOverlay>
       </Banner>
 
       <Body>
+        {liveSession && (
+          <LiveBanner type="button" onClick={() => navigate('/live')}>
+            <span className="dot" />
+            <span>
+              <div className="t">LIVE NOW · {liveSession.title}</div>
+              {liveSession.instructor && <div className="s">with {liveSession.instructor}</div>}
+            </span>
+            <span className="go">Watch →</span>
+          </LiveBanner>
+        )}
+
+        {!liveSession && upcoming && (
+          <LiveBanner type="button" $scheduled onClick={() => navigate('/live')}>
+            <span style={{ fontSize: '1.4rem' }}>📅</span>
+            <span>
+              <div className="t">{upcoming.title}</div>
+              <div className="s">
+                {nowMs < upcoming.scheduledFor
+                  ? `Live class starts in ${formatCompact(upcoming.scheduledFor - nowMs)}`
+                  : 'Live class starting now'}
+              </div>
+            </span>
+            <span className="go">{nowMs < upcoming.scheduledFor ? 'Details →' : 'Join →'}</span>
+          </LiveBanner>
+        )}
+
         <Section style={{ marginTop: '0.25rem' }}>
           <SectionLabel>Next Class</SectionLabel>
           <ScheduleCard>
@@ -380,6 +372,7 @@ export default function Home({ userProfile }) {
             {quickLinks.map(link => (
               <QuickBtn key={link.path} onClick={() => navigate(link.path)}>
                 <span className="icon">{link.icon}</span>
+                {link.unread && <span className="badge" aria-label="Unread" />}
                 <span className="label">{link.label}</span>
               </QuickBtn>
             ))}
@@ -387,35 +380,12 @@ export default function Home({ userProfile }) {
         </Section>
 
         <Section>
-          <SectionLabel>Coming Soon</SectionLabel>
+          <NoticesCard user={userProfile} isAdmin={['admin', 'superadmin'].includes(userProfile?.role)} />
+        </Section>
 
-          <PlaceholderCard>
-            <PlaceholderIcon>🎥</PlaceholderIcon>
-            <PlaceholderText>
-              <h4>Class Recordings</h4>
-              <p>Replay past sessions anytime</p>
-            </PlaceholderText>
-            <ComingSoonTag>Soon</ComingSoonTag>
-          </PlaceholderCard>
-
-          <PlaceholderCard>
-            <PlaceholderIcon>📊</PlaceholderIcon>
-            <PlaceholderText>
-              <h4>Progress Tracker</h4>
-              <p>Track your attendance and goals</p>
-            </PlaceholderText>
-            <ComingSoonTag>Soon</ComingSoonTag>
-          </PlaceholderCard>
-
-          <PlaceholderCard>
-            <PlaceholderIcon>🛍️</PlaceholderIcon>
-            <PlaceholderText>
-              <h4>Studio Shop</h4>
-              <p>Merchandise and class packages</p>
-            </PlaceholderText>
-            <ComingSoonTag>Soon</ComingSoonTag>
-          </PlaceholderCard>
-
+        <Section>
+          <SectionLabel>Class Schedule</SectionLabel>
+          <ScheduleTable classes={feed.classes} timeZone={feed.timeZone} failed={feed.failed} />
         </Section>
       </Body>
     </Page>
