@@ -1,0 +1,15 @@
+[
+  {
+    "corsRuleName": "elan-web-apps",
+    "allowedOrigins": [
+      "https://app.elanfitnessmethod.com",
+      "https://centerfloorfitness.web.app",
+      "https://centerfloorfitness.firebaseapp.com",
+      "https://admin-elanfitness.web.app"
+    ],
+    "allowedOperations": ["s3_put", "s3_get", "s3_head"],
+    "allowedHeaders": ["*"],
+    "exposeHeaders": ["etag"],
+    "maxAgeSeconds": 3600
+  }
+]

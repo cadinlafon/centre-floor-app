@@ -4,6 +4,7 @@ import styled from 'styled-components';
 import { signOut } from 'firebase/auth';
 import { auth } from '@shared/lib/firebase';
 import { useTheme } from '@shared/hooks/useTheme';
+import { useTeacherChatBadge } from '@shared/lib/teacherChat';
 import { formatDuration } from '@shared/features/live/shared/summary.js';
 import { MEMBER_SITE_URL } from '../config';
 import { useBroadcast, useLiveAdmin } from '../context/contexts';
@@ -22,6 +23,7 @@ const Side = styled.nav`
   a { display: flex; align-items: center; gap: 0.65rem; padding: 0.6rem 0.75rem; border-radius: 10px; font-size: 0.88rem; font-weight: 600; color: var(--text-secondary); text-decoration: none; margin-bottom: 0.2rem; }
   a:hover { background: var(--bg-secondary); }
   a.active { background: linear-gradient(135deg, #78350f, #d97706); color: white; }
+  .count { margin-left: auto; min-width: 19px; height: 19px; padding: 0 0.3rem; border-radius: 999px; background: #dc2626; color: white; font-size: 0.68rem; display: inline-flex; align-items: center; justify-content: center; }
   .label { font-size: 0.64rem; font-weight: 800; letter-spacing: 0.1em; text-transform: uppercase; color: var(--text-muted); padding: 0.7rem 0.75rem 0.3rem; }
   .group:first-child .label { padding-top: 0; }
   @media (max-width: 860px) { .group { display: flex; align-items: center; gap: 0.2rem; } .label { padding: 0 0.4rem; } }
@@ -32,7 +34,7 @@ const Main = styled.main`flex: 1; min-width: 0; padding: 1.2rem; display: flex; 
 // Élan Admin: the member app's admin tools, then everything for live classes.
 const NAV = [
   { group: 'App', items: [
-    ['/', '📊', 'Overview'], ['/users', '👥', 'Users'], ['/access', '✅', 'Access Approval'], ['/registration', '📝', 'Registration'], ['/absences', '🙋', 'Can’t Make It'], ['/analytics', '📈', 'App Analytics'],
+    ['/', '📊', 'Overview'], ['/users', '👥', 'Users'], ['/student-chat', '🎓', 'Student Chat'], ['/access', '✅', 'Access Approval'], ['/registration', '📝', 'Registration'], ['/absences', '🙋', 'Can’t Make It'], ['/analytics', '📈', 'App Analytics'],
     ['/videos', '🎬', 'Videos'], ['/video-stats', '📉', 'Video Stats'], ['/billing', '💳', 'Billing'], ['/notices', '📌', 'Notices'], ['/popups', '🪟', 'Popups'], ['/notifications', '🔔', 'Notifications'], ['/data', '🗄️', 'Data'],
   ] },
   { group: 'Live', live: true, items: [
@@ -54,6 +56,8 @@ function beep() {
 
 export default function Layout({ children, liveAccess = true }) {
   const { liveSession, server, serverError, publicSettings, profile } = useLiveAdmin();
+  // "Student Chat" shows for whoever was picked as the teacher on Users.
+  const chat = useTeacherChatBadge(profile?.uid);
   const { state } = useBroadcast();
   const { isDark, toggleTheme } = useTheme();
   const [now, setNow] = useState(Date.now);
@@ -100,7 +104,12 @@ export default function Layout({ children, liveAccess = true }) {
           {NAV.filter(g => !g.live || liveAccess).map(g => (
             <div key={g.group} className="group">
               <div className="label">{g.group}</div>
-              {g.items.map(([to, icon, label]) => <NavLink key={to} to={to} end={to === '/' || to === '/live'}><span>{icon}</span>{label}</NavLink>)}
+              {g.items.filter(([to]) => to !== '/student-chat' || chat.isTeacher).map(([to, icon, label]) => (
+                <NavLink key={to} to={to} end={to === '/' || to === '/live'}>
+                  <span>{icon}</span>{label}
+                  {to === '/student-chat' && chat.unread > 0 && <b className="count">{chat.unread}</b>}
+                </NavLink>
+              ))}
             </div>
           ))}
         </Side>

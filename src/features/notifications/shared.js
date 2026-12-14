@@ -5,6 +5,8 @@
 export const CATEGORIES = [
   { id: 'chat', label: 'Chat messages', hint: '“Class Chat — New message” (never the message itself)' },
   { id: 'mention', label: 'Mentions', hint: 'When someone @mentions you in Class Chat' },
+  { id: 'video', label: 'New videos', hint: 'When a new class video is added' },
+  { id: 'direct', label: 'Teacher Chat', hint: 'Private messages between a student and the teacher (never the message itself)' },
   { id: 'thread', label: 'Thread replies', hint: 'Replies in threads you started or replied to' },
   { id: 'notice', label: 'New announcements', hint: 'Notices from the studio' },
   { id: 'class', label: 'Class updates', hint: 'Cancellations and schedule changes' },

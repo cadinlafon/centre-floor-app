@@ -1,16 +1,20 @@
 import { useEffect, useRef, useState } from 'react';
 import styled from 'styled-components';
 import {
-  addDoc, collection, deleteDoc, doc, getDocs, onSnapshot, orderBy, query, serverTimestamp, updateDoc, where,
+  addDoc, collection, deleteDoc, doc, getDocs, onSnapshot, orderBy, query, serverTimestamp, Timestamp, updateDoc, where,
 } from 'firebase/firestore';
 import { db, auth } from '../../lib/firebase';
 import { callMedia, contentTypeFor, uploadToSignedUrl } from '../../lib/media';
 import { callLive } from '../../lib/live';
 import { TEACHERS, AUDIENCE_OPTIONS, audienceLabel, normalizeAudience, isAdminProfile } from '../../utils/videoVisibility';
+import { LEVELS, chaptersToText, formatClock, parseChapters, parseYouTubeId, publishTime, videoExtras, videoState, youtubeThumb } from '../../features/videos/shared';
+import { notifyNewVideo } from '../../features/notifications/schedule';
+import { toLocalInput } from '../../utils/dates';
+import { DropZone, FrameGrabber } from '../../features/videos/UploadTools';
 
 const Page = styled.div``;
 const TopRow = styled.div`display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; margin-bottom: 0.4rem; flex-wrap: wrap;`;
-const Title = styled.h1`font-family: Georgia, serif; font-size: 1.6rem; color: var(--brown-dark); margin: 0;`;
+const Title = styled.h1`font-family: var(--font-display, Georgia, serif); font-size: 1.6rem; color: var(--brown-dark); margin: 0;`;
 const Sub = styled.p`color: var(--text-muted); font-size: 0.875rem; margin: 0 0 1.5rem;`;
 const AddBtn = styled.button`
   background: linear-gradient(135deg, #78350f, #d97706); color: white; border: none;
@@ -77,7 +81,7 @@ const Modal = styled.div`
 const ModalCard = styled.div`
   background: var(--bg-card); border-radius: 16px; padding: 1.75rem;
   width: 100%; max-width: 480px; box-shadow: 0 8px 32px rgba(0,0,0,0.15); margin: auto;
-  h2 { font-family: Georgia, serif; color: var(--brown-dark); margin: 0 0 1.25rem; font-size: 1.25rem; }
+  h2 { font-family: var(--font-display, Georgia, serif); color: var(--brown-dark); margin: 0 0 1.25rem; font-size: 1.25rem; }
 `;
 const Field = styled.div`
   margin-bottom: 1rem;
@@ -139,6 +143,16 @@ function parseTags(text) {
   return [...new Set(text.split(',').map(t => t.trim()).filter(Boolean))];
 }
 
+const YtPreview = styled.img`display: block; width: 100%; max-width: 240px; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 10px; margin-top: 0.5rem; border: 1.5px solid var(--border);`;
+const Advanced = styled.details`margin-bottom: 1rem; border: 1.5px solid var(--border); border-radius: 12px; padding: 0.6rem 0.85rem;
+  summary { cursor: pointer; font-weight: 700; font-size: 0.86rem; color: var(--text-primary); }
+  &[open] summary { margin-bottom: 0.8rem; }`;
+const ListTools = styled.div`display: flex; gap: 0.4rem; flex-wrap: wrap; margin-bottom: 0.9rem;
+  input { flex: 1 1 220px; padding: 0.5rem 0.8rem; border-radius: 10px; border: 1.5px solid var(--border); background: var(--bg-card); color: var(--text-primary); font: inherit; font-size: 0.85rem; }
+  button { border: 1.5px solid var(--border); background: var(--bg-card); color: var(--text-secondary); border-radius: 999px; padding: 0.35rem 0.8rem; font-size: 0.8rem; font-weight: 700; cursor: pointer; }
+  button[aria-pressed='true'] { background: #78350f; border-color: #78350f; color: white; }`;
+const StateTag = styled.span`font-family: var(--font-body, sans-serif); letter-spacing: 0; display: inline-block; margin-left: 0.45rem; font-size: 0.66rem; font-weight: 800; padding: 0.12rem 0.5rem; border-radius: 20px; vertical-align: middle;
+  background: ${p => (p.$yt ? '#fee2e2' : p.$draft ? 'var(--bg-secondary)' : '#dbeafe')}; color: ${p => (p.$yt ? '#991b1b' : p.$draft ? 'var(--text-muted)' : '#1e40af')};`;
 const SourceTabs = styled.div`display: flex; gap: 0.4rem; flex-wrap: wrap; margin-bottom: 0.5rem;
   button { flex: 1 1 150px; padding: 0.55rem 0.7rem; border-radius: 10px; border: 1.5px solid var(--border); background: var(--bg-secondary); color: var(--text-primary); font-weight: 600; font-size: 0.84rem; cursor: pointer; }
   button[aria-checked='true'] { border-color: #d97706; background: rgba(217, 119, 6, 0.12); color: var(--brown-dark); }
@@ -178,6 +192,17 @@ export default function AdminVideos() {
   const [formError, setFormError] = useState('');
   // Where a new video comes from: a Live Studio recording (default) or a file upload.
   const [source, setSource] = useState('recording');
+  const [youtubeUrl, setYoutubeUrl] = useState('');
+  const [release, setRelease] = useState('now');          // now | schedule | draft
+  const [publishAt, setPublishAt] = useState('');
+  const [notifyMembers, setNotifyMembers] = useState(false);
+  const [pinned, setPinned] = useState(false);
+  const [series, setSeries] = useState('');
+  const [level, setLevel] = useState('');
+  const [chaptersText, setChaptersText] = useState('');
+  const [duration, setDuration] = useState(0);
+  const [listFilter, setListFilter] = useState('all');
+  const [listSearch, setListSearch] = useState('');
   const [recordings, setRecordings] = useState({ rows: [], loading: true, allowed: true });
   const [recordingId, setRecordingId] = useState('');
   const abortRef = useRef(null);
@@ -244,7 +269,17 @@ export default function AdminVideos() {
     setRemoveThumb(false);
     setMediaFile(null);
     setRecordingId('');
-    setSource(recordings.allowed ? 'recording' : 'upload');
+    setSource(recordings.allowed && recordings.rows.length ? 'recording' : 'upload');
+    setYoutubeUrl(video?.youtubeId ? `https://youtu.be/${video.youtubeId}` : '');
+    const state = video ? videoState(video) : 'published';
+    setRelease(state === 'draft' ? 'draft' : state === 'scheduled' ? 'schedule' : 'now');
+    setPublishAt(state === 'scheduled' || (state === 'draft' && publishTime(video)) ? toLocalInput(video.publishAt) : '');
+    setNotifyMembers(false);
+    setPinned(Boolean(video?.pinned));
+    setSeries(video?.series || '');
+    setLevel(video?.level || '');
+    setChaptersText(chaptersToText(video?.chapters));
+    setDuration(video?.durationSec || 0);
     setUserSearch('');
     setPhase('');
     setProgress(0);
@@ -267,15 +302,18 @@ export default function AdminVideos() {
   }
 
   function onThumbPicked(e) {
-    const file = e.target.files?.[0] || null;
+    takeThumb(e.target.files?.[0] || null, () => { e.target.value = ''; });
+  }
+
+  function takeThumb(file, reset = () => {}) {
     if (file && !contentTypeFor(file).startsWith('image/')) {
       setFormError('The thumbnail must be an image.');
-      e.target.value = '';
+      reset();
       return;
     }
     if (file && file.size > MAX_THUMB_BYTES) {
       setFormError('The thumbnail must be under 5 MB.');
-      e.target.value = '';
+      reset();
       return;
     }
     setFormError('');
@@ -283,23 +321,22 @@ export default function AdminVideos() {
     if (!file) setThumbPreview('');
   }
 
-  function onMediaPicked(e) {
-    const file = e.target.files?.[0] || null;
+  function takeMedia(file) {
+    setDuration(0);
     if (file) {
       const type = contentTypeFor(file);
       if (!type.startsWith('audio/') && !type.startsWith('video/')) {
         setFormError('Please choose an audio or video file.');
-        e.target.value = '';
         return;
       }
       if (file.size > MAX_MEDIA_BYTES) {
         setFormError('That file is over the 2 GB limit.');
-        e.target.value = '';
         return;
       }
     }
     setFormError('');
     setMediaFile(file);
+    if (file && !title.trim()) setTitle(file.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').slice(0, 120));
   }
 
   async function putFile(kind, file, label, withProgress) {
@@ -318,7 +355,11 @@ export default function AdminVideos() {
     if (!date) { setFormError('Please pick a date.'); return; }
     const fromRecording = !editing && source === 'recording';
     if (fromRecording && !recordingId) { setFormError('Please choose a recording from the Live Studio list.'); return; }
-    if (!editing && !fromRecording && !mediaFile) { setFormError('Please choose the file to upload.'); return; }
+    const fromYouTube = editing ? editing.storage === 'youtube' : source === 'youtube';
+    const youtubeId = fromYouTube ? parseYouTubeId(youtubeUrl) : '';
+    if (fromYouTube && !youtubeId) { setFormError('Paste a YouTube link, like https://youtu.be/…'); return; }
+    if (!editing && source === 'upload' && !mediaFile) { setFormError('Please choose the file to upload.'); return; }
+    if (release === 'schedule' && !(new Date(publishAt).getTime() > Date.now())) { setFormError('Pick a publish time in the future.'); return; }
     if (audience.length === 0) { setFormError('Choose who this should be visible to.'); return; }
 
     // "Everyone" already covers every other rule, so don't store redundant ones.
@@ -331,6 +372,13 @@ export default function AdminVideos() {
       visibleTo,
       tags: parseTags(tagsText),
     };
+    // A published video keeps its original publish time when edited.
+    const at = release === 'schedule' ? new Date(publishAt) : release === 'now' && editing && videoState(editing) === 'published' ? (publishTime(editing) ? new Date(publishTime(editing)) : null) : null;
+    const extras = videoExtras({ draft: release === 'draft', pinned, series, level, chapters: parseChapters(chaptersText), publishAt: at });
+    const stored = { ...extras, publishAt: extras.publishAt ? Timestamp.fromDate(extras.publishAt) : null };
+    const announceIt = (videoId) => (notifyMembers && release !== 'draft'
+      ? notifyNewVideo({ videoId, title: fields.title, at: release === 'schedule' ? new Date(publishAt) : null }).catch(err => { console.error(err); alert('The video was saved, but the notification couldn’t be scheduled.'); })
+      : null);
 
     setBusy(true);
     setFormError('');
@@ -345,7 +393,10 @@ export default function AdminVideos() {
           setPhase('Saving…');
           await callMedia('replace-thumbnail', { id: editing.id, key: null });
         }
-        await updateDoc(doc(db, 'videos', editing.id), { ...fields, updatedAt: serverTimestamp() });
+        await updateDoc(doc(db, 'videos', editing.id), {
+          ...fields, ...stored, ...(fromYouTube ? { youtubeId } : {}), updatedAt: serverTimestamp(),
+        });
+        await announceIt(editing.id);
         if (thumbFile || removeThumb) setThumbUrls(u => { const n = { ...u }; delete n[editing.id]; return n; });
         setShowForm(false);
         return;
@@ -355,27 +406,30 @@ export default function AdminVideos() {
       if (fromRecording) {
         // No upload — the recording's file is already in storage. The server links it to a new library video.
         setPhase('Adding the recording…');
-        await callLive('recording-publish', { recordingId, ...fields, thumbnailKey });
+        const { videoId } = await callLive('recording-publish', { recordingId, ...fields, thumbnailKey, ...extras, publishAt: extras.publishAt?.toISOString() || null });
+        await announceIt(videoId);
         setShowForm(false);
         return;
       }
-      const mediaKey = await putFile('media', mediaFile, 'Uploading file…', true);
+      const mediaKey = fromYouTube ? null : await putFile('media', mediaFile, 'Uploading file…', true);
+      const file = fromYouTube
+        ? { storage: 'youtube', youtubeId, mediaType: 'video' }
+        : { storage: 'b2', mediaKey, mediaName: mediaFile.name, mediaSize: mediaFile.size, mediaType: contentTypeFor(mediaFile).startsWith('video/') ? 'video' : 'audio', durationSec: Math.round(duration) };
 
       setPhase('Saving…');
-      await addDoc(collection(db, 'videos'), {
+      const added = await addDoc(collection(db, 'videos'), {
         ...fields,
+        ...stored,
+        ...file,
         category: 'Recorded Classes',
-        storage: 'b2',
-        mediaKey,
-        mediaName: mediaFile.name,
-        mediaSize: mediaFile.size,
-        mediaType: contentTypeFor(mediaFile).startsWith('video/') ? 'video' : 'audio',
         thumbnailKey,
         featured: false,
-        pinned: false,
         createdBy: auth.currentUser?.uid || null,
         createdAt: serverTimestamp(),
       });
+      // The list asked for thumbnails before the new video had reached the server; ask again now.
+      if (thumbnailKey) callMedia('thumb-urls', { ids: [added.id] }).then(d => setThumbUrls(u => ({ ...u, ...d.urls }))).catch(() => {});
+      await announceIt(added.id);
       setShowForm(false);
     } catch (err) {
       console.error('Save failed:', err);
@@ -409,7 +463,7 @@ export default function AdminVideos() {
     if (!confirm(`Delete "${video.title}"? ${note}`)) return;
     setDeletingId(video.id);
     try {
-      if (video.mediaKey || video.thumbnailKey) await callMedia('delete', { id: video.id });
+      if (video.mediaKey || video.thumbnailKey) await callMedia('delete', { id: video.id });   // YouTube videos have no stored file
       else await deleteDoc(doc(db, 'videos', video.id));
     } catch (err) {
       console.error('Delete failed:', err);
@@ -426,6 +480,14 @@ export default function AdminVideos() {
         <AddBtn onClick={() => openForm()}>＋ Add video</AddBtn>
       </TopRow>
       <Sub>{videos.length} recording{videos.length !== 1 ? 's' : ''}</Sub>
+      {videos.length > 0 && (
+        <ListTools>
+          <input type="search" aria-label="Search videos" placeholder="Search title, series or tag…" value={listSearch} onChange={e => setListSearch(e.target.value)} />
+          {[['all', 'All'], ['published', 'Live'], ['scheduled', 'Scheduled'], ['draft', 'Drafts'], ['youtube', 'YouTube']].map(([id, label]) => (
+            <button key={id} type="button" aria-pressed={listFilter === id} onClick={() => setListFilter(id)}>{label}</button>
+          ))}
+        </ListTools>
+      )}
 
       {loadError && <ErrorNote>Couldn't load recordings — please refresh and try again.</ErrorNote>}
 
@@ -434,13 +496,18 @@ export default function AdminVideos() {
       ) : videos.length === 0 ? (
         <Empty>No recordings yet — click "Add video" to add one.</Empty>
       ) : (
-        videos.map(v => (
+        videos.filter(v => (listFilter === 'all' || (listFilter === 'youtube' ? v.storage === 'youtube' : videoState(v) === listFilter))
+          && (!listSearch.trim() || [v.title, v.series, v.level, ...(v.tags || [])].join(' ').toLowerCase().includes(listSearch.trim().toLowerCase()))).map(v => (
           <Card key={v.id}>
             <Thumb>
-              {thumbUrls[v.id] ? <img src={thumbUrls[v.id]} alt="" /> : (v.mediaType === 'video' ? '🎬' : '🎧')}
+              {thumbUrls[v.id] || v.youtubeId ? <img src={thumbUrls[v.id] || youtubeThumb(v.youtubeId)} alt="" /> : (v.mediaType === 'video' ? '🎬' : '🎧')}
             </Thumb>
             <CardMain>
-              <CardTitle>{v.title}</CardTitle>
+              <CardTitle>
+                {v.pinned ? '📌 ' : ''}{v.title}
+                {videoState(v) !== 'published' && <StateTag $draft={v.draft}>{v.draft ? 'Draft' : `Goes live ${new Date(publishTime(v)).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}`}</StateTag>}
+                {v.storage === 'youtube' && <StateTag $yt>YouTube</StateTag>}
+              </CardTitle>
               <CardMeta>
                 {[formatDate(v.date), v.instructor, audienceLabel(v.visibleTo), formatSize(v.mediaSize)]
                   .filter(Boolean).join(' · ')}
@@ -468,6 +535,7 @@ export default function AdminVideos() {
                 <SourceTabs role="radiogroup" aria-label="Video source">
                   <button type="button" role="radio" aria-checked={source === 'recording'} onClick={() => setSource('recording')} disabled={busy || !recordings.allowed}>🎥 Live Studio recording</button>
                   <button type="button" role="radio" aria-checked={source === 'upload'} onClick={() => setSource('upload')} disabled={busy}>⬆ Upload a file</button>
+                  <button type="button" role="radio" aria-checked={source === 'youtube'} onClick={() => setSource('youtube')} disabled={busy}>▶ YouTube link</button>
                 </SourceTabs>
                 {!recordings.allowed && <small>Live recordings are only available to admins who manage live classes.</small>}
                 {source === 'recording' && recordings.allowed && (
@@ -488,6 +556,16 @@ export default function AdminVideos() {
                         </RecList>
                       )
                 )}
+              </Field>
+            )}
+
+            {(editing ? editing.storage === 'youtube' : source === 'youtube') && (
+              <Field>
+                <label htmlFor="vid-yt">YouTube link</label>
+                <input id="vid-yt" type="text" inputMode="url" value={youtubeUrl} onChange={e => setYoutubeUrl(e.target.value)} disabled={busy} placeholder="https://youtu.be/…" />
+                {youtubeUrl.trim() && !parseYouTubeId(youtubeUrl) && <small>That doesn’t look like a YouTube video link.</small>}
+                {parseYouTubeId(youtubeUrl) && <YtPreview src={youtubeThumb(parseYouTubeId(youtubeUrl))} alt="YouTube preview" />}
+                <small>It plays inside the app. “Visible to” controls who sees it here, but anyone with the YouTube link can watch on YouTube — set it to <b>Unlisted</b> there (private videos can’t be embedded).</small>
               </Field>
             )}
 
@@ -563,16 +641,61 @@ export default function AdminVideos() {
               )}
             </Field>
 
-            {editing ? (
+            <Advanced>
+              <summary>Publishing & advanced</summary>
+              <Field>
+                <label htmlFor="vid-release">Publish</label>
+                <select id="vid-release" value={release} onChange={e => setRelease(e.target.value)} disabled={busy}>
+                  <option value="now">Right away</option>
+                  <option value="schedule">Schedule for later</option>
+                  <option value="draft">Keep as a draft</option>
+                </select>
+              </Field>
+              {release === 'schedule' && (
+                <Field>
+                  <label htmlFor="vid-when">Publish on</label>
+                  <input id="vid-when" type="datetime-local" value={publishAt} onChange={e => setPublishAt(e.target.value)} disabled={busy} />
+                </Field>
+              )}
+              {release !== 'draft' && (
+                <CheckRow>
+                  <input type="checkbox" checked={notifyMembers} onChange={e => setNotifyMembers(e.target.checked)} disabled={busy} />
+                  🔔 Notify the people who can see it {release === 'schedule' ? 'when it goes live' : 'now'}
+                </CheckRow>
+              )}
+              <CheckRow>
+                <input type="checkbox" checked={pinned} onChange={e => setPinned(e.target.checked)} disabled={busy} />
+                📌 Pin to the top of the list
+              </CheckRow>
+              <Field>
+                <label htmlFor="vid-series">Series</label>
+                <input id="vid-series" type="text" list="vid-series-list" maxLength={60} value={series} onChange={e => setSeries(e.target.value)} disabled={busy} placeholder="e.g. Core month" />
+                <datalist id="vid-series-list">{[...new Set(videos.map(v => v.series).filter(Boolean))].map(s => <option key={s} value={s} />)}</datalist>
+              </Field>
+              <Field>
+                <label htmlFor="vid-level">Level</label>
+                <select id="vid-level" value={level} onChange={e => setLevel(e.target.value)} disabled={busy}>
+                  <option value="">Not set</option>
+                  {LEVELS.map(l => <option key={l} value={l}>{l}</option>)}
+                </select>
+              </Field>
+              <Field>
+                <label htmlFor="vid-chapters">Chapters</label>
+                <textarea id="vid-chapters" value={chaptersText} onChange={e => setChaptersText(e.target.value)} disabled={busy} placeholder={'0:00 Warm up\n5:30 Main set\n24:00 Cool down'} />
+                <small>One per line: time, then name.{chaptersText.trim() ? ` ${parseChapters(chaptersText).length} found.` : ''}</small>
+              </Field>
+            </Advanced>
+
+            {editing ? editing.storage !== 'youtube' && (
               <Field>
                 <label>File</label>
                 <small>{editing.mediaName || 'Uploaded file'} · to replace the audio, delete this recording and upload it again.</small>
               </Field>
             ) : source === 'upload' && (
               <Field>
-                <label htmlFor="vid-file">Audio or video file</label>
-                <input id="vid-file" type="file" accept="audio/*,video/*" onChange={onMediaPicked} disabled={busy} />
-                {mediaFile && <small>{mediaFile.name} · {formatSize(mediaFile.size)}</small>}
+                <label>Audio or video file</label>
+                <DropZone file={mediaFile} onFile={takeMedia} disabled={busy} detail={mediaFile ? [formatSize(mediaFile.size), duration ? formatClock(duration) : ''].filter(Boolean).join(' · ') : ''} />
+                {mediaFile && <FrameGrabber file={mediaFile} disabled={busy} onDuration={setDuration} onFrame={f => takeThumb(f)} />}
               </Field>
             )}
 
@@ -586,7 +709,7 @@ export default function AdminVideos() {
 
             <ModalBtns>
               <CancelBtn type="button" onClick={handleCancel}>{busy && source === 'upload' ? 'Cancel upload' : 'Close'}</CancelBtn>
-              <SaveBtn type="submit" disabled={busy}>{busy ? (editing ? 'Saving…' : source === 'recording' ? 'Adding…' : 'Uploading…') : (editing ? 'Save changes' : source === 'recording' ? 'Add to library' : 'Upload')}</SaveBtn>
+              <SaveBtn type="submit" disabled={busy}>{busy ? (editing || source === 'youtube' ? 'Saving…' : source === 'recording' ? 'Adding…' : 'Uploading…') : (editing ? 'Save changes' : release === 'draft' ? 'Save draft' : release === 'schedule' ? 'Schedule' : source === 'upload' ? 'Upload' : 'Add to library')}</SaveBtn>
             </ModalBtns>
           </ModalCard>
         </Modal>

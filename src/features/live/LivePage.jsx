@@ -7,6 +7,7 @@ import { useNow } from '../../hooks/useNow';
 import { pickUpcoming } from '../../utils/countdown';
 import { isAdminProfile } from '../../utils/videoVisibility';
 import Countdown from '../../components/Countdown';
+import WatchTabs from '../../components/WatchTabs';
 import { Skeleton } from '../../components/ui';
 import { useLive } from './liveContext';
 import { useClassFeeds, useInstructors, useOwnDoc } from './hooks';
@@ -148,6 +149,7 @@ export default function LivePage({ userProfile }) {
 
   return (
     <Page className="live-page" $theater={inClass && prefs.theater}>
+      {!inClass && <WatchTabs tab="live" isLive={Boolean(liveSession)} />}
       <Head><h1>Élan Live</h1></Head>
       {!inClass && pub?.maintenanceNotice && <AnnouncementBanner maintenance={pub.maintenanceNotice} />}
       {body}

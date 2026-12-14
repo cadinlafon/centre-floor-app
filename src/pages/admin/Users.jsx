@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { collection, doc, getDocs, updateDoc } from 'firebase/firestore';
 import { db } from '../../lib/firebase';
 import { uidToToken } from '../../utils/tokens';
+import { chooseTeacher, useTeacher } from '../../lib/teacherChat';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import styled from 'styled-components';
 
@@ -74,6 +75,16 @@ const ClassTag = styled.span`
     '#166534'};
 `;
 
+const TeacherCard = styled.section`
+  display: flex; align-items: center; gap: 0.9rem; flex-wrap: wrap; padding: 0.95rem 1.1rem; margin-bottom: 1.25rem;
+  background: var(--bg-card); border: 1.5px solid var(--border); border-radius: 16px; box-shadow: 0 1px 6px var(--shadow);
+  .i { font-size: 1.6rem; } .t { flex: 1; min-width: 200px; }
+  h2 { font-family: var(--font-display, Georgia, serif); font-size: 1rem; margin: 0; color: var(--brown-dark); }
+  p { margin: 0.15rem 0 0; font-size: 0.8rem; color: var(--text-muted); line-height: 1.45; }
+  select { min-width: 200px; padding: 0.55rem 0.8rem; border-radius: 10px; border: 1.5px solid var(--border); background: var(--bg-card); color: var(--text-primary); font: inherit; font-size: 0.875rem; }
+`;
+const TeacherTag = styled.span`font-size: 0.68rem; font-weight: 800; padding: 0.2rem 0.6rem; border-radius: 20px; background: #dbeafe; color: #1e40af;`;
+
 const Empty = styled.div`
   text-align: center; padding: 3rem; color: var(--text-muted);
   grid-column: 1 / -1;
@@ -99,6 +110,19 @@ export default function AdminUsers() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
   const [togglingUid, setTogglingUid] = useState(null);
+  const teacher = useTeacher();
+  const [savingTeacher, setSavingTeacher] = useState(false);
+
+  async function handleTeacher(uid) {
+    const next = users.find(u => u.uid === uid) || null;
+    const msg = next
+      ? `Make ${next.name} the teacher for Teacher Chat? Students will message them.${teacher ? ` ${teacher.name}’s conversations stay private to ${teacher.name}.` : ''}`
+      : 'Turn Teacher Chat off? Students won’t be able to send private messages.';
+    if (!confirm(msg)) return;
+    setSavingTeacher(true);
+    try { await chooseTeacher(next); } catch (err) { console.error(err); alert('Couldn’t save the teacher. Please try again.'); }
+    setSavingTeacher(false);
+  }
 
   useEffect(() => {
     let cancelled = false;
@@ -139,12 +163,13 @@ export default function AdminUsers() {
     const isAdmin = ['admin', 'superadmin'].includes(user.role);
     const nextRole = isAdmin ? 'student' : 'admin';
     const confirmMsg = isAdmin
-      ? `Remove admin access from ${user.name || 'this user'}?`
+      ? `Remove admin access from ${user.name || 'this user'}?${teacher?.uid === user.uid ? ' They are the Teacher Chat teacher, so that will be turned off too.' : ''}`
       : `Make ${user.name || 'this user'} an admin?`;
     if (!confirm(confirmMsg)) return;
 
     setTogglingUid(user.uid);
     try {
+      if (isAdmin && teacher?.uid === user.uid) await chooseTeacher(null);
       await updateDoc(doc(db, 'users', user.uid), { role: nextRole });
 
       setUsers(prev => {
@@ -181,6 +206,18 @@ export default function AdminUsers() {
       <Title>Roster</Title>
       <Sub>{users.length} student{users.length !== 1 ? 's' : ''} enrolled</Sub>
 
+      <TeacherCard aria-label="Teacher Chat">
+        <span className="i">🎓</span>
+        <div className="t">
+          <h2>Teacher Chat</h2>
+          <p>Pick one admin. Students get a private chat with them; in the app, that person’s tab reads “Student Chat”.</p>
+        </div>
+        <select aria-label="Teacher" value={teacher?.uid || ''} disabled={savingTeacher || teacher === undefined || loading} onChange={e => handleTeacher(e.target.value)}>
+          <option value="">No teacher (chat off)</option>
+          {users.filter(u => ['admin', 'superadmin'].includes(u.role)).map(u => <option key={u.uid} value={u.uid}>{u.name || u.email}</option>)}
+        </select>
+      </TeacherCard>
+
       <SearchBar
         placeholder="Search by name or email…"
         value={search}
@@ -215,6 +252,7 @@ export default function AdminUsers() {
                   <img src={user.photoURL || '/icons/ProfilePlaceholder.png'} alt={user.name} />
                 </PhotoCircle>
                 <CardName>{user.name || 'Unknown'}</CardName>
+                {teacher?.uid === user.uid && <TeacherTag>🎓 Teacher</TeacherTag>}
                 <ClassTag $class={isAdmin ? 'admin' : user.class}>
                   {isAdmin ? '⚙️ Admin' : classLabel(user.class)}
                 </ClassTag>

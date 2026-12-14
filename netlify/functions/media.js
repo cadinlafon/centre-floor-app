@@ -5,7 +5,9 @@ import {
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { getDb, getCallerUser, readJsonBody, json, respond } from '../lib/server.js';
 import { canViewVideo, isAdminProfile } from '../../src/utils/videoVisibility.js';
-import { chatUploadError, isImageUpload } from '../../src/utils/chatFiles.js';
+import { chatUploadError, isImageUpload, mediaTypeFor } from '../../src/utils/chatFiles.js';
+import { inThread } from '../../src/features/teacherChat/shared.js';
+import { isPublished } from '../../src/features/videos/shared.js';
 
 // Backblaze B2 is accessed through its S3-compatible API. The bucket is
 // PRIVATE: nothing is ever readable without a short-lived signed URL that this
@@ -60,7 +62,7 @@ async function loadVideoFor(db, caller, id) {
   const snap = await db.collection('videos').doc(String(id)).get();
   if (!snap.exists) return { error: json(404, { ok: false, error: 'Not found' }) };
   const data = snap.data();
-  if (!canViewVideo(data.visibleTo, caller)) {
+  if (!canViewVideo(data.visibleTo, caller) || (!isPublished(data) && !isAdminProfile(caller))) {
     return { error: json(403, { ok: false, error: 'You do not have access to this recording.' }) };
   }
   return { snap, data };
@@ -123,7 +125,7 @@ async function handleRequest(event) {
       await Promise.all(ids.map(async (id) => {
         const snap = await db.collection('videos').doc(String(id)).get();
         const data = snap.exists ? snap.data() : null;
-        if (data?.thumbnailKey && canViewVideo(data.visibleTo, caller)) {
+        if (data?.thumbnailKey && (admin || (canViewVideo(data.visibleTo, caller) && isPublished(data)))) {
           urls[id] = await signGet(s3, data.thumbnailKey);
         }
       }));
@@ -134,13 +136,19 @@ async function handleRequest(event) {
       // Any approved student may send a file; images are admin-only, enforced
       // here (not just in the UI) by refusing to sign an upload URL for them.
       const room = String(body.room || '');
-      if (!CHAT_ROOMS.includes(room)) return json(400, { ok: false, error: 'Unknown chat room' });
+      const thread = String(body.thread || '');
+      if (thread) {
+        // A private conversation: only its two people, and only while that teacher is the teacher.
+        const current = (await db.collection('chatSettings').doc('teacher').get()).data()?.teacherId;
+        if (!inThread(thread, caller.id) || !thread.startsWith(`${current}__`)) return json(403, { ok: false, error: 'You can’t send files in this conversation.' });
+      } else if (!CHAT_ROOMS.includes(room)) return json(400, { ok: false, error: 'Unknown chat room' });
       const contentType = String(body.contentType || 'application/octet-stream');
       const reason = chatUploadError({
         name: body.fileName, contentType, size: Number(body.size) || 0, isAdmin: admin,
       });
       if (reason) return json(403, { ok: false, error: reason });
-      const key = `chat/${room}/${caller.id}/${randomUUID()}/${safeFileName(body.fileName)}`;
+      const folder = thread ? `direct/${thread}` : `chat/${room}`;
+      const key = `${folder}/${caller.id}/${randomUUID()}/${safeFileName(body.fileName)}`;
       const url = await getSignedUrl(
         s3,
         new PutObjectCommand({ Bucket: B2_BUCKET_NAME, Key: key, ContentType: contentType }),
@@ -151,19 +159,22 @@ async function handleRequest(event) {
 
     case 'chat-urls': {
       const keys = (Array.isArray(body.keys) ? body.keys : []).slice(0, MAX_IDS)
-        .filter(k => typeof k === 'string' && CHAT_ROOMS.some(r => k.startsWith(`chat/${r}/`)));
+        .filter(k => typeof k === 'string' && (CHAT_ROOMS.some(r => k.startsWith(`chat/${r}/`))
+          || (k.startsWith('direct/') && inThread(k.split('/')[1], caller.id))));
       const urls = {};
       await Promise.all(keys.map(async (key) => {
         const name = key.split('/').pop();
-        // Images display inline; everything else is forced to download so a
-        // shared file can never render as a page.
-        const inline = isImageUpload(name, '');
+        // Images, video and audio display inline (video/audio always served as that type, whatever
+        // was uploaded); everything else is forced to download so a shared file can never render as a page.
+        const playable = mediaTypeFor(name);
+        const inline = playable || isImageUpload(name, '');
         urls[key] = await getSignedUrl(
           s3,
           new GetObjectCommand({
             Bucket: B2_BUCKET_NAME,
             Key: key,
             ...(inline ? {} : { ResponseContentDisposition: `attachment; filename="${name}"` }),
+            ...(playable ? { ResponseContentType: playable } : {}),
           }),
           { expiresIn: PLAYBACK_URL_TTL },
         );

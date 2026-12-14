@@ -269,6 +269,74 @@ service cloud.firestore {
       allow delete: if isAdmin() || (isApproved() && resource.data.authorId == request.auth.uid);
     }
 
+    // ── Teacher Chat: private one-to-one conversations with the teacher picked on Admin → Users ──
+    match /chatSettings/teacher {
+      allow get: if isApproved();
+      allow create, update: if isAdmin()
+        && request.resource.data.keys().hasOnly(['teacherId', 'teacherName', 'updatedAt', 'updatedBy'])
+        && request.resource.data.teacherId is string
+        && get(/databases/$(database)/documents/users/$(request.resource.data.teacherId)).data.role in ['admin', 'superadmin'];
+      allow delete: if isAdmin();
+    }
+    // The id is "<teacherUid>__<studentUid>": only those two can ever read it. A newly picked
+    // teacher starts fresh conversations and cannot see the previous teacher's.
+    match /teacherChats/{tid} {
+      function inThread() { return isApproved() && request.auth.uid in tid.split('__'); }
+      function teacherIsCurrent() {
+        return get(/databases/$(database)/documents/chatSettings/teacher).data.teacherId == tid.split('__')[0];
+      }
+      function validSummary(d) {
+        return tid.split('__').size() == 2 && tid.split('__')[0] != tid.split('__')[1]
+          && d.teacherId == tid.split('__')[0] && d.studentId == tid.split('__')[1]
+          && d.keys().hasOnly(['teacherId', 'studentId', 'studentName', 'lastMessageAt', 'lastMessageText', 'lastSenderId',
+               'teacherReadAt', 'studentReadAt', 'teacherUnread', 'studentUnread'])
+          && d.get('lastMessageText', '').size() <= 160 && d.get('studentName', '').size() <= 120;
+      }
+      allow get: if inThread();
+      allow list: if isApproved() && resource.data.teacherId == request.auth.uid;
+      allow create: if inThread() && teacherIsCurrent() && validSummary(request.resource.data)
+        && request.resource.data.lastSenderId == request.auth.uid;
+      // Marking as read is always allowed; anything else only in the current teacher's conversations.
+      allow update: if inThread() && validSummary(request.resource.data)
+        && (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['teacherReadAt', 'teacherUnread', 'studentReadAt', 'studentUnread'])
+            || (teacherIsCurrent()
+                && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['lastSenderId']) || request.resource.data.lastSenderId == request.auth.uid)));
+
+      match /messages/{mid} {
+        allow get, list: if inThread();
+        allow create: if inThread() && teacherIsCurrent()
+          && request.resource.data.senderId == request.auth.uid
+          && request.resource.data.keys().hasOnly(['senderId', 'senderName', 'text', 'edited', 'createdAt', 'attachments', 'replyTo'])
+          && request.resource.data.text is string && request.resource.data.text.size() <= 4000
+          && request.resource.data.createdAt == request.time;
+        allow update: if inThread() && resource.data.senderId == request.auth.uid
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['text', 'edited', 'editedAt'])
+          && request.resource.data.text is string && request.resource.data.text.size() <= 4000;
+        allow delete: if inThread() && resource.data.senderId == request.auth.uid;
+      }
+      match /reactions/{rid} {
+        allow get, list: if inThread();
+        allow create, update: if inThread() && request.resource.data.userId == request.auth.uid
+          && rid == request.resource.data.messageId + '_' + request.auth.uid;
+        allow delete: if inThread() && resource.data.userId == request.auth.uid;
+      }
+      match /typing/{uid} {
+        allow get, list: if inThread();
+        allow create, update: if inThread() && isOwner(uid) && request.resource.data.userId == request.auth.uid;
+        allow delete: if inThread() && isOwner(uid);
+      }
+    }
+
+    // Notifications, announcements and videos set to go out later; the notifications Worker sends them.
+    match /scheduledNotifications/{id} {
+      allow get, list, delete: if isAdmin();
+      allow create, update: if isAdmin()
+        && request.resource.data.keys().hasOnly(['kind', 'dueAt', 'sendAt', 'repeat', 'status', 'title', 'body', 'category', 'audience', 'link',
+             'noticeId', 'videoId', 'createdBy', 'createdByName', 'createdAt', 'lastSentAt', 'error'])
+        && request.resource.data.kind in ['send', 'notice', 'video'];
+    }
+    match /notificationTemplates/{id} { allow get, list, create, update, delete: if isAdmin(); }
+
     match /chatTyping/{id} {
       allow get, list: if isApproved();
       allow create, update: if isApproved() && request.resource.data.userId == request.auth.uid;

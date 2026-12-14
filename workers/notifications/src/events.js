@@ -7,6 +7,7 @@ import { admins, byVisibility, except, isMember, loadAdmins, loadMembers, loadPe
 import { noticeKind, normalizeReminderMinutes } from '../../../src/features/notifications/shared.js';
 import { isAdminProfile } from '../../../src/utils/videoVisibility.js';
 import { findUrls } from '../../../src/features/chat/text.js';
+import { parseThreadId } from '../../../src/features/teacherChat/shared.js';
 import { cache } from './cache.js';
 import { hashId } from './google.js';
 
@@ -71,6 +72,34 @@ export async function chatMessage(ctx, caller, { messageId }) {
   return mentionStats ? { ...stats, mentions: mentionStats } : stats;
 }
 
+// ── teacher chat ─────────────────────────────────────────────────────────────
+const threadMessage = (ctx, caller, threadId, messageId) => {
+  const t = parseThreadId(String(threadId || '').slice(0, 260));
+  if (!t || (caller.uid !== t.teacherId && caller.uid !== t.studentId)) throw new HttpError(403, 'Not your conversation.');
+  return { ...t, path: `teacherChats/${t.teacherId}__${t.studentId}/messages/${String(messageId || '').replace(/\//g, '').slice(0, 128)}` };
+};
+
+/** A private message: tell the other person, and nobody else. Never says what it says. */
+export async function teacherChat(ctx, caller, { threadId, messageId }) {
+  const t = threadMessage(ctx, caller, threadId, messageId);
+  const msg = await firestore(ctx).get(t.path);
+  if (!msg) throw new HttpError(404, 'Message not found.');
+  if (msg.senderId !== caller.uid) throw new HttpError(403, 'You can only notify about your own messages.');
+  if (Date.now() - ms(msg.createdAt) > RECENT_MS) throw new HttpError(400, 'That message is too old to notify about.');
+  const toTeacher = caller.uid === t.studentId;
+  const title = toTeacher ? 'Student Chat' : 'Teacher Chat';
+  const eventId = `direct:${threadId}:${msg.id}`;
+  const eventDocId = await claimEvent(ctx, eventId, { type: 'teacher-chat', by: caller.uid, title });
+  if (!eventDocId) return { duplicate: true };
+  return deliver(ctx, {
+    eventDocId, eventId, category: 'direct', title, body: 'New message',
+    link: appUrl(ctx, toTeacher ? `/teacher-chat/${encodeURIComponent(t.studentId)}` : '/teacher-chat'), tag: `direct-${threadId}`,
+    data: { threadId: String(threadId), messageId: msg.id },
+    recipients: await loadPeople(ctx, [toTeacher ? t.teacherId : t.studentId]),
+    inApp: { collapseId: `direct-${threadId}` }, urgent: true,      // one rolling entry per conversation
+  });
+}
+
 // ── link previews ────────────────────────────────────────────────────────────
 // The sender asks for a preview of the first link in their message. We fetch the page here
 // (never from people's phones), read its title/description/image, and save it on the message,
@@ -132,15 +161,16 @@ export async function fetchPreview(ctx, url) {
   return preview;
 }
 
-export async function linkPreview(ctx, caller, { messageId }) {
+export async function linkPreview(ctx, caller, { messageId, threadId }) {
   const fs = firestore(ctx);
-  const msg = await fs.get(`messages/${String(messageId || '').slice(0, 128)}`);
+  const path = threadId ? threadMessage(ctx, caller, threadId, messageId).path : `messages/${String(messageId || '').slice(0, 128)}`;
+  const msg = await fs.get(path);
   if (!msg) throw new HttpError(404, 'Message not found.');
   if (msg.senderId !== caller.uid) throw new HttpError(403, 'Only the sender can add a preview.');
   const url = findUrls(msg.text)[0] || null;
   const preview = url ? await fetchPreview(ctx, url) : null;
   if (!preview && !msg.linkPreview) return { preview: null };
-  await fs.commit([{ merge: `messages/${msg.id}`, data: { linkPreview: preview }, fields: ['linkPreview'] }]);
+  await fs.commit([{ merge: path, data: { linkPreview: preview }, fields: ['linkPreview'] }]);
   return { preview };
 }
 
@@ -176,6 +206,7 @@ export async function noticePublished(ctx, caller, { noticeId }) {
   const notice = await firestore(ctx).get(`notices/${String(noticeId || '').slice(0, 128)}`);
   if (!notice) throw new HttpError(404, 'Notice not found.');
   if (notice.active === false) throw new HttpError(400, 'This notice isn’t active.');
+  if (ms(notice.publishAt) > Date.now() + 60_000) throw new HttpError(400, 'This notice isn’t published yet.');
   if (notice.expiresAt && ms(notice.expiresAt) < Date.now()) throw new HttpError(400, 'This notice has expired.');
   if (notice.notify === false) return { skipped: 'notify-off' };
   return sendNotice(ctx, notice, caller.uid);
@@ -367,8 +398,67 @@ export async function scanSubmissions(ctx, cfg) {
   return out;
 }
 
+// ── scheduled items ──────────────────────────────────────────────────────────
+const WEEK = 7 * 86400_000;
+
+/**
+ * Cron: anything an admin scheduled that is now due. `dueAt` is only set while something is
+ * waiting, so one cheap query finds it. It's cleared (or moved a week on) before sending,
+ * and every send claims an event id, so nothing can go out twice.
+ */
+export async function runScheduled(ctx, now = Date.now()) {
+  const fs = firestore(ctx);
+  const due = await fs.query('scheduledNotifications', { where: [['dueAt', '<=', now]], orderBy: [['dueAt', 'asc']], limit: 3 });
+  const out = [];
+  for (const item of due) {
+    let next = null;
+    if (item.repeat === 'weekly') { next = item.dueAt; while (next <= now) next += WEEK; }
+    const update = (data) => fs.commit([{ merge: item.path, data, fields: Object.keys(data) }]);
+    await update({ dueAt: next, sendAt: next || item.sendAt, status: next ? 'pending' : 'sending' });
+    try {
+      const result = await sendScheduled(ctx, item);
+      await update({ status: next ? 'pending' : 'sent', lastSentAt: new Date(now), error: result?.skipped ? `Not sent: ${result.skipped}` : null });
+      out.push({ id: item.id, kind: item.kind });
+    } catch (err) {
+      await update({ status: next ? 'pending' : 'failed', error: String(err.message || 'Failed').slice(0, 200) });
+      out.push({ id: item.id, error: err.message });
+    }
+  }
+  return out;
+}
+
+async function sendScheduled(ctx, item) {
+  const fs = firestore(ctx);
+  if (item.kind === 'notice') {
+    const notice = await fs.get(`notices/${String(item.noticeId || '').slice(0, 128)}`);
+    if (!notice || notice.active === false || notice.notify === false) return { skipped: 'the announcement was turned off or removed' };
+    if (notice.expiresAt && ms(notice.expiresAt) < Date.now()) return { skipped: 'the announcement had expired' };
+    return sendNotice(ctx, notice, item.createdBy || 'cron');
+  }
+  if (item.kind === 'video') {
+    const video = await fs.get(`videos/${String(item.videoId || '').slice(0, 128)}`);
+    if (!video || video.draft === true || ms(video.publishAt) > Date.now() + 60_000) return { skipped: 'the video isn’t published' };
+    const eventId = `video:${video.id}`;
+    const eventDocId = await claimEvent(ctx, eventId, { type: 'video-published', by: item.createdBy || 'cron', title: 'New class video' });
+    if (!eventDocId) return { duplicate: true };
+    return deliver(ctx, {
+      eventDocId, eventId, category: 'video', title: 'New class video', body: clip(video.title, 120) || 'A new video is ready to watch.',
+      link: appUrl(ctx, `/videos?q=${encodeURIComponent(clip(video.title, 60))}`), tag: `video-${video.id}`, data: { videoId: video.id },
+      recipients: byVisibility(await loadMembers(ctx), video.visibleTo || ['all']),
+    });
+  }
+  // An admin's own notification. `createdBy` must still be an admin when it goes out.
+  const [by] = await loadPeople(ctx, [item.createdBy]);
+  if (!by?.isAdmin) return { skipped: 'the person who scheduled it is no longer an admin' };
+  return adminSend(ctx, { uid: by.uid, isAdmin: true, name: item.createdByName || '' }, {
+    title: item.title, body: item.body, category: item.category, audience: item.audience, link: item.link,
+    requestId: `sch-${item.id}-${Math.floor(Date.now() / 3_600_000)}`.slice(0, 64),
+  });
+}
+
 // ── admin "send a notification" ──────────────────────────────────────────────
 const SEND_CATEGORIES = ['general', 'class', 'notice', 'admin'];
+const LINK = /^\/[\w\-/?=&.%]*$/;
 
 export async function adminSend(ctx, caller, body) {
   if (!caller.isAdmin) throw new HttpError(403, 'Admins only.');
@@ -376,7 +466,7 @@ export async function adminSend(ctx, caller, body) {
   const text = clip(body.body, 240);
   const category = SEND_CATEGORIES.includes(body.category) ? body.category : 'general';
   const visibleTo = category === 'admin' ? ['admins'] : (Array.isArray(body.audience) && body.audience.length ? body.audience.filter(r => typeof r === 'string').slice(0, 50) : ['all']);
-  const path = typeof body.link === 'string' && /^\/[\w\-/?=&.%]*$/.test(body.link) ? body.link : '/home';
+  const path = typeof body.link === 'string' && LINK.test(body.link) ? body.link : '/home';
   if (!title || !text) throw new HttpError(400, 'Add a title and a message.');
   const recipients = category === 'admin' ? await loadAdmins(ctx) : byVisibility(await loadMembers(ctx), visibleTo);
   if (body.preview) {

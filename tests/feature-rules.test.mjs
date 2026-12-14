@@ -254,6 +254,74 @@ await t('notification settings: admins set reminder minutes and time zone, never
   await assertFails(setDoc(doc(admin, 'notificationSettings/other'), { liveReminderMinutes: [5] }));
 });
 
+console.log('\nteacher chat');
+await env.withSecurityRulesDisabled(async (ctx) => {
+  const db = ctx.firestore();
+  await setDoc(doc(db, 'users/admin2'), { name: 'Alex', role: 'admin', status: 'approved' });
+  await setDoc(doc(db, 'users/noah'), { name: 'Noah', role: 'student', status: 'approved' });
+});
+const noah = env.authenticatedContext('noah').firestore();
+const alex = env.authenticatedContext('admin2').firestore();
+const summary = (studentId, sender, extra = {}) => ({ teacherId: 'admin1', studentId, studentName: 'S', lastMessageAt: serverTimestamp(), lastMessageText: 'hi', lastSenderId: sender, ...extra });
+const say = (db, tid, id, sender, extra = {}) => setDoc(doc(db, `teacherChats/${tid}/messages/${id}`), { senderId: sender, senderName: 'S', text: 'hi', edited: false, createdAt: serverTimestamp(), attachments: [], ...extra });
+
+await t('only admins pick the teacher, and the teacher must be an admin', async () => {
+  await assertFails(setDoc(doc(mia, 'chatSettings/teacher'), { teacherId: 'admin1', teacherName: 'Coach', updatedAt: serverTimestamp(), updatedBy: 'mia' }));
+  await assertFails(setDoc(doc(admin, 'chatSettings/teacher'), { teacherId: 'mia', teacherName: 'Mia', updatedAt: serverTimestamp(), updatedBy: 'admin1' }));
+  await assertSucceeds(setDoc(doc(admin, 'chatSettings/teacher'), { teacherId: 'admin1', teacherName: 'Coach', updatedAt: serverTimestamp(), updatedBy: 'admin1' }));
+  await assertSucceeds(getDoc(doc(mia, 'chatSettings/teacher')));
+  await assertFails(getDoc(doc(pat, 'chatSettings/teacher')));
+});
+await t('a student and the teacher can talk; nobody else can read it, admins included', async () => {
+  await assertSucceeds(say(mia, 'admin1__mia', 'a', 'mia'));
+  await assertSucceeds(setDoc(doc(mia, 'teacherChats/admin1__mia'), summary('mia', 'mia', { teacherUnread: increment(1) }), { merge: true }));
+  await assertSucceeds(say(admin, 'admin1__mia', 'b', 'admin1'));
+  await assertSucceeds(getDoc(doc(admin, 'teacherChats/admin1__mia')));
+  await assertSucceeds(getDocs(collection(mia, 'teacherChats/admin1__mia/messages')));
+  await assertSucceeds(getDocs(query(collection(admin, 'teacherChats'), where('teacherId', '==', 'admin1'))));
+  for (const other of [noah, alex, pat, anon]) {
+    await assertFails(getDoc(doc(other, 'teacherChats/admin1__mia')));
+    await assertFails(getDocs(collection(other, 'teacherChats/admin1__mia/messages')));
+    await assertFails(say(other, 'admin1__mia', 'x', 'noah'));
+  }
+  await assertFails(getDocs(query(collection(alex, 'teacherChats'), where('teacherId', '==', 'admin1'))));
+  await assertFails(getDocs(collection(mia, 'teacherChats')));
+});
+await t('no impersonation, no chatting with a non-teacher, only your own messages change', async () => {
+  await assertFails(say(mia, 'admin1__mia', 'c', 'admin1'));
+  await assertFails(say(mia, 'admin2__mia', 'c', 'mia'));                     // admin2 isn't the teacher
+  await assertFails(setDoc(doc(mia, 'teacherChats/admin2__mia'), { ...summary('mia', 'mia'), teacherId: 'admin2' }));
+  await assertFails(setDoc(doc(mia, 'teacherChats/admin1__mia'), summary('noah', 'mia'), { merge: true }));
+  await assertFails(updateDoc(doc(mia, 'teacherChats/admin1__mia'), { lastSenderId: 'admin1' }));
+  await assertFails(updateDoc(doc(mia, 'teacherChats/admin1__mia/messages/b'), { text: 'changed' }));
+  await assertFails(deleteDoc(doc(mia, 'teacherChats/admin1__mia/messages/b')));
+  await assertFails(deleteDoc(doc(mia, 'teacherChats/admin1__mia')));
+  await assertSucceeds(updateDoc(doc(mia, 'teacherChats/admin1__mia'), { studentReadAt: 5, studentUnread: 0 }));
+  await assertSucceeds(setDoc(doc(mia, 'teacherChats/admin1__mia/reactions/b_mia'), { messageId: 'b', userId: 'mia', userName: 'Mia', emoji: '👍' }));
+  await assertSucceeds(setDoc(doc(mia, 'teacherChats/admin1__mia/typing/mia'), { userId: 'mia', userName: 'Mia' }));
+  await assertFails(setDoc(doc(mia, 'teacherChats/admin1__mia/typing/admin1'), { userId: 'admin1' }));
+});
+await t('changing the teacher keeps old conversations private and closes them to new messages', async () => {
+  await assertSucceeds(setDoc(doc(admin, 'chatSettings/teacher'), { teacherId: 'admin2', teacherName: 'Alex', updatedAt: serverTimestamp(), updatedBy: 'admin1' }));
+  await assertFails(getDocs(collection(alex, 'teacherChats/admin1__mia/messages')));
+  await assertSucceeds(getDocs(collection(mia, 'teacherChats/admin1__mia/messages')));
+  await assertFails(say(mia, 'admin1__mia', 'late', 'mia'));
+  await assertSucceeds(say(mia, 'admin2__mia', 'new', 'mia'));
+});
+
+console.log('\nscheduled notifications');
+await t('only admins schedule, cancel and save templates', async () => {
+  const item = { kind: 'send', dueAt: 1, sendAt: 1, status: 'pending', title: 'T', body: 'B', createdBy: 'admin1' };
+  await assertFails(setDoc(doc(mia, 'scheduledNotifications/s1'), item));
+  await assertSucceeds(setDoc(doc(admin, 'scheduledNotifications/s1'), item));
+  await assertFails(setDoc(doc(admin, 'scheduledNotifications/s2'), { ...item, kind: 'anything' }));
+  await assertFails(getDocs(collection(mia, 'scheduledNotifications')));
+  await assertFails(deleteDoc(doc(mia, 'scheduledNotifications/s1')));
+  await assertSucceeds(deleteDoc(doc(admin, 'scheduledNotifications/s1')));
+  await assertFails(setDoc(doc(mia, 'notificationTemplates/x'), { name: 'n' }));
+  await assertSucceeds(setDoc(doc(admin, 'notificationTemplates/x'), { name: 'n' }));
+});
+
 console.log(`\n${pass} passed, ${fail} failed`);
 if (fail) console.log('FAILED:', failures.join(' | '));
 await env.cleanup();

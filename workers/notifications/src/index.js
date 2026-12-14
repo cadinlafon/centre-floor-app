@@ -6,6 +6,7 @@
 //   PUT  /preferences         { prefs }                     (whitelisted + normalized here)
 //   POST /chat-message        { messageId }                 sender only, verified against the message
 //   POST /thread-reply        { threadId, replyId }         sender only
+//   POST /teacher-chat        { threadId, messageId }       sender only; tells the other person
 //   POST /notice-published    { noticeId }                  admins; once per notice, ever
 //   POST /live-started        { sessionId }                 admins; once per start
 //   POST /admin-event         { type: 'bug-report'|'feature-suggestion'|'absence', id }   the author, once
@@ -24,7 +25,7 @@ import { ROSTER_KEY, isMember } from './recipients.js';
 import { cache } from './cache.js';
 import {
   HttpError, adminSend, chatMessage, drainQueue, linkPreview, liveCron, liveStarted, memberAdminEvent, noticePublished,
-  scanSubmissions, settings, testPush, threadReply,
+  runScheduled, scanSubmissions, settings, teacherChat, testPush, threadReply,
 } from './events.js';
 import { normalizePrefs } from '../../../src/features/notifications/shared.js';
 import { isAdminProfile } from '../../../src/utils/videoVisibility.js';
@@ -39,7 +40,7 @@ export function makeContext(env, fetcher = fetch) {
 }
 
 // ── rate limits (per isolate; the event ledger is the hard guarantee against repeats) ─────
-const LIMITS = { 'chat-message': 30, 'thread-reply': 30, 'register-device': 10, 'unregister-device': 10, preferences: 20, send: 6, test: 3, 'live-started': 10, 'notice-published': 20, 'admin-event': 20, 'link-preview': 30 };
+const LIMITS = { 'chat-message': 30, 'thread-reply': 30, 'teacher-chat': 30, 'register-device': 10, 'unregister-device': 10, preferences: 20, send: 6, test: 3, 'live-started': 10, 'notice-published': 20, 'admin-event': 20, 'link-preview': 30 };
 const buckets = new Map();
 export const resetRateLimits = () => buckets.clear();   // tests
 function rateLimited(uid, route) {
@@ -147,6 +148,7 @@ const ROUTES = {
   },
   'POST /chat-message': chatMessage,
   'POST /thread-reply': threadReply,
+  'POST /teacher-chat': teacherChat,
   'POST /notice-published': noticePublished,
   'POST /live-started': liveStarted,
   'POST /admin-event': memberAdminEvent,
@@ -193,6 +195,7 @@ export async function handleCron(env, fetcher, now = Date.now()) {
   await step('config', async () => { cfg = await settings(ctx); return 'ok'; });
   if (!cfg) return log;
   await step('live', () => liveCron(ctx, cfg, now));
+  await step('scheduled', () => runScheduled(ctx, now));
   const everyFive = Math.floor(now / 60_000) % 5 === 0;
   if (cfg.queuePending || everyFive) {
     await step('queue', async () => {

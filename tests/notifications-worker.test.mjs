@@ -75,7 +75,7 @@ const PEOPLE = {
 };
 async function wipe() {
   resetRateLimits();
-  for (const col of ['users', 'notificationDevices', 'notificationPrefs', 'notificationEvents', 'notificationOutbox', 'notificationQueue', 'notificationSettings', 'notifications', 'messages', 'chatThreads', 'notices', 'liveSessions', 'accessRequests', 'contactMessages', 'bugReports', 'absences']) {
+  for (const col of ['users', 'notificationDevices', 'notificationPrefs', 'notificationEvents', 'notificationOutbox', 'notificationQueue', 'notificationSettings', 'notifications', 'messages', 'chatThreads', 'notices', 'liveSessions', 'accessRequests', 'contactMessages', 'bugReports', 'absences', 'teacherChats', 'scheduledNotifications', 'videos']) {
     for (const d of (await db.collection(col).listDocuments())) await db.recursiveDelete(d);
   }
   for (const [id, u] of Object.entries(PEOPLE)) await db.doc(`users/${id}`).set(u);
@@ -404,4 +404,49 @@ test('cached member list: a settings change applies immediately; names and email
   const roster = await cache({ env: {} }).get('roster:v1');
   assert.ok(Array.isArray(roster) && roster.length >= 5);
   assert.equal(JSON.stringify(roster).includes('Cadin'), false);                 // no names
+});
+
+// ── teacher chat ─────────────────────────────────────────────────────────────
+test('teacher chat: only the other person hears about it, never the words, and outsiders are refused', async () => {
+  await db.doc('teacherChats/coach__ann/messages/m1').set({ senderId: 'ann', text: 'private words', createdAt: Timestamp.now() });
+  assert.equal((await call('bo', '/teacher-chat', { threadId: 'coach__ann', messageId: 'm1' })).status, 403);
+  assert.equal((await call('coach', '/teacher-chat', { threadId: 'coach__ann', messageId: 'm1' })).status, 403);   // not the sender
+  assert.equal((await call('ann', '/teacher-chat', { threadId: 'coach__ann', messageId: 'm1' })).status, 200);
+  assert.deepEqual(pushedTo(), [tok('coach')]);
+  assert.equal(JSON.stringify(fcm.sent).includes('private words'), false);
+  assert.equal((await inbox('coach'))[0].category, 'direct');
+  fcm.sent = [];
+  await call('ann', '/teacher-chat', { threadId: 'coach__ann', messageId: 'm1' });     // once per message
+  assert.equal(fcm.sent.length, 0);
+});
+
+// ── scheduled ────────────────────────────────────────────────────────────────
+test('scheduled: sends when due, once; repeats move on a week; a removed admin’s items don’t go out', async () => {
+  const now = Date.now();
+  const item = (over) => ({ kind: 'send', status: 'pending', title: 'Later', body: 'Hello', category: 'general', audience: ['all'], link: '/home', createdBy: 'coach', ...over });
+  await db.doc('scheduledNotifications/future').set(item({ dueAt: now + 3600_000, sendAt: now + 3600_000 }));
+  await db.doc('scheduledNotifications/once').set(item({ dueAt: now - 1000, sendAt: now - 1000 }));
+  await db.doc('scheduledNotifications/weekly').set(item({ dueAt: now - 1000, sendAt: now - 1000, repeat: 'weekly' }));
+  await db.doc('scheduledNotifications/stranger').set(item({ dueAt: now - 500, sendAt: now - 500, createdBy: 'ann' }));
+  await cron(now);
+  const get = async (id) => (await db.doc(`scheduledNotifications/${id}`).get()).data();
+  assert.equal((await get('once')).status, 'sent');
+  assert.equal((await get('once')).dueAt, null);
+  assert.equal((await get('weekly')).status, 'pending');
+  assert.equal((await get('weekly')).dueAt, now - 1000 + 7 * 86400_000);
+  assert.equal((await get('future')).status, 'pending');
+  assert.match((await get('stranger')).error, /no longer an admin/);
+  assert.equal((await inbox('bo')).length, 2);                                    // once + weekly
+  await cron(now + 60_000);
+  assert.equal((await inbox('bo')).length, 2);
+});
+
+test('scheduled video: drafts are never announced; published ones reach only their audience', async () => {
+  const now = Date.now();
+  await db.doc('videos/v1').set({ title: 'Core', draft: false, publishAt: null, visibleTo: ['class:monwed'] });
+  await db.doc('videos/v2').set({ title: 'Secret', draft: true, visibleTo: ['all'] });
+  for (const id of ['v1', 'v2']) await db.doc(`scheduledNotifications/${id}`).set({ kind: 'video', videoId: id, status: 'pending', dueAt: now - 1000, sendAt: now - 1000, createdBy: 'coach' });
+  await cron(now);
+  assert.equal((await inbox('bo')).length, 0);
+  assert.deepEqual((await inbox('ann')).map(n => n.body), ['Core']);
 });

@@ -4,7 +4,7 @@
 
 export const DATA_GROUPS = [
   { id: 'notifications', label: 'Notifications' },
-  { id: 'chat', label: 'Class Chat' },
+  { id: 'chat', label: 'Chats' },
   { id: 'people', label: 'People & sign-ups' },
   { id: 'billing', label: 'Billing' },
   { id: 'live', label: 'Live classes & videos' },
@@ -32,6 +32,11 @@ export const DATA_SETS = [
     includes: ['Every shared link and file (files removed from storage)'] },
   { id: 'chat-board', group: 'chat', label: 'Clear the Board',
     includes: ['Unpins every message', 'Removes the “📌 … pinned a message” lines'], keeps: ['The messages themselves'] },
+
+  { id: 'scheduled-notifications', group: 'chat', label: 'Delete scheduled and saved notifications',
+    includes: ['Notifications waiting to be sent', 'Saved notification templates'], keeps: ['Delivery history'] },
+  { id: 'teacher-chats', group: 'chat', label: 'Delete all Teacher Chat conversations',
+    includes: ['Every private student–teacher message (files removed from storage)', 'Teacher Chat notifications'], keeps: ['Which admin is the teacher'] },
 
   // ── people ────────────────────────────────────────────────────────────────
   { id: 'members', group: 'people', label: 'Remove all users',
@@ -74,7 +79,7 @@ export const DATA_SET_IDS = DATA_SETS.map(d => d.id);
 export const dataSet = (id) => DATA_SETS.find(d => d.id === id);
 
 /** "Delete everything" runs these, in this order. */
-export const EVERYTHING = ['chat-messages', 'chat-threads', 'chat-shared', 'notification-inbox', 'notification-history', 'notification-devices',
+export const EVERYTHING = ['chat-messages', 'chat-threads', 'chat-shared', 'teacher-chats', 'scheduled-notifications', 'notification-inbox', 'notification-history', 'notification-devices',
   'absences', 'access-requests', 'payments', 'plans', 'recordings', 'videos', 'video-stats', 'live-classes', 'notices', 'popups', 'feedback', 'members'];
 export const EVERYTHING_KEEPS = ['Admin accounts (including yours)', 'All settings (registration, billing, live, notifications, popups)', 'Instructor profiles'];
 

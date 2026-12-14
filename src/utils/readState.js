@@ -20,7 +20,8 @@ function save(uid, name, value) {
   } catch {
     // Dots are best-effort if storage is blocked.
   }
-  window.dispatchEvent(new CustomEvent(EVENT, { detail: { uid, name } }));
+  // After the current render: the chat records "first seen" while it is drawing.
+  queueMicrotask(() => window.dispatchEvent(new CustomEvent(EVENT, { detail: { uid, name } })));
 }
 
 /** Calls fn whenever read state changes here or in another tab. */

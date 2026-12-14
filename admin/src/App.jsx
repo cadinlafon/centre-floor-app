@@ -4,6 +4,7 @@ import styled from 'styled-components';
 import { doc } from 'firebase/firestore';
 import { signOut } from 'firebase/auth';
 import GlobalStyles from '@shared/GlobalStyles';
+import AdminStyles from './AdminStyles';
 import ViewportShell from '@shared/components/ViewportShell';
 import LoadingScreen from '@shared/components/LoadingScreen';
 import PopupProvider from '@shared/features/messaging/PopupProvider';
@@ -26,6 +27,7 @@ import Login from './pages/Login';
 const Overview = lazy(() => import('@shared/pages/admin/Overview'));
 const Users = lazy(() => import('@shared/pages/admin/Users'));
 const StudentProfile = lazy(() => import('@shared/pages/admin/StudentProfile'));
+const TeacherChat = lazy(() => import('@shared/pages/TeacherChat'));
 const AccessApproval = lazy(() => import('@shared/pages/admin/AccessApproval'));
 const Registration = lazy(() => import('@shared/pages/admin/Registration'));
 const Absences = lazy(() => import('@shared/pages/admin/Absences'));
@@ -50,12 +52,12 @@ const Settings = lazy(() => import('./pages/Settings'));
 
 const Denied = styled.div`
   min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0.75rem; padding: 2rem 1.5rem; text-align: center; background: var(--bg-primary); color: var(--text-secondary);
-  h2 { font-family: Georgia, serif; color: var(--brown-dark); margin: 0; } p { margin: 0; max-width: 380px; line-height: 1.5; }
+  h2 { font-family: var(--font-display, Georgia, serif); color: var(--brown-dark); margin: 0; } p { margin: 0; max-width: 380px; line-height: 1.5; }
   a, button { margin-top: 0.5rem; padding: 0.65rem 1.1rem; border-radius: 10px; border: none; background: linear-gradient(135deg, #78350f, #d97706); color: white; font-weight: 600; font-size: 0.9rem; cursor: pointer; text-decoration: none; }
 `;
 const NoLive = styled.div`
   background: var(--bg-card); border: 1.5px solid var(--border); border-radius: 16px; padding: 2rem 1.5rem; text-align: center; color: var(--text-secondary);
-  h2 { font-family: Georgia, serif; color: var(--brown-dark); margin: 0 0 0.4rem; } p { margin: 0 auto; max-width: 420px; line-height: 1.5; }
+  h2 { font-family: var(--font-display, Georgia, serif); color: var(--brown-dark); margin: 0 0 0.4rem; } p { margin: 0 auto; max-width: 420px; line-height: 1.5; }
 `;
 
 function DeniedScreen() {
@@ -89,6 +91,7 @@ export default function App() {
   return (
     <>
       <GlobalStyles />
+      <AdminStyles />
       <BrowserRouter>
       <ViewportShell>
         <Routes>
@@ -107,6 +110,8 @@ export default function App() {
                             <Route path="/users" element={<Users />} />
                             <Route path="/users/:token" element={<StudentProfile userProfile={profile} />} />
                             <Route path="/access" element={<AccessApproval />} />
+                            <Route path="/student-chat" element={<TeacherChat userProfile={profile} base="/student-chat" embedded />} />
+                            <Route path="/student-chat/:studentId" element={<TeacherChat userProfile={profile} base="/student-chat" embedded />} />
                             <Route path="/registration" element={<Registration />} />
                             <Route path="/absences" element={<Absences />} />
                             <Route path="/data" element={<Data />} />

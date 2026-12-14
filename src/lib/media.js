@@ -58,13 +58,14 @@ export function uploadToSignedUrl(url, file, contentType, onProgress) {
 
 /** Uploads a chat attachment to B2 and returns the descriptor stored on the
  * message. Throws a readable error if the file isn't allowed. */
-export async function uploadChatFile(room, file, isAdmin, onProgress) {
+export async function uploadChatFile(target, file, isAdmin, onProgress) {
   const contentType = contentTypeFor(file) || 'application/octet-stream';
   const reason = chatUploadError({ name: file.name, contentType, size: file.size, isAdmin });
   if (reason) throw new Error(reason);
 
+  // target is { room } for Class Chat or { thread } for a private Teacher Chat.
   const { url, key } = await callMedia('chat-upload-url', {
-    room, fileName: file.name, contentType, size: file.size,
+    ...target, fileName: file.name, contentType, size: file.size,
   });
   await uploadToSignedUrl(url, file, contentType, onProgress).promise;
   return { name: file.name, size: file.size, type: contentType, key };

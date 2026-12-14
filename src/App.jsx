@@ -10,6 +10,7 @@ import PendingApproval from './pages/PendingApproval';
 import Home from './pages/Home';
 import Schedule from './pages/Schedule';
 import ClassChat from './pages/ClassChat';
+import TeacherChat from './pages/TeacherChat';
 import Account from './pages/Account';
 import Playlist from './pages/Playlist';
 import Videos from './pages/Videos';
@@ -102,6 +103,8 @@ export default function App() {
           <Route path="/home"         element={<PrivateRoute {...privateProps}><Home userProfile={userProfile} /></PrivateRoute>} />
           <Route path="/schedule"     element={<PrivateRoute {...privateProps}><Schedule userProfile={userProfile} /></PrivateRoute>} />
           <Route path="/class-chat"   element={<PrivateRoute {...privateProps}><ClassChat userProfile={userProfile} /></PrivateRoute>} />
+          <Route path="/teacher-chat" element={<PrivateRoute {...privateProps}><TeacherChat userProfile={userProfile} /></PrivateRoute>} />
+          <Route path="/teacher-chat/:studentId" element={<PrivateRoute {...privateProps}><TeacherChat userProfile={userProfile} /></PrivateRoute>} />
           {/* Announcements became Notices (a card on Home). Old links land there. */}
           <Route path="/announcement" element={<Navigate to="/home" replace />} />
           <Route path="/account"      element={<PrivateRoute {...privateProps}><Account userProfile={userProfile} /></PrivateRoute>} />

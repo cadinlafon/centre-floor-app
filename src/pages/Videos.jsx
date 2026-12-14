@@ -9,10 +9,14 @@ import { collection, query, orderBy, onSnapshot } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { callMedia } from '../lib/media';
 import { canViewVideo, isAdminProfile } from '../utils/videoVisibility';
+import { formatClock, isPublished, youtubeThumb } from '../features/videos/shared';
+import YouTubePlayer from '../components/YouTubePlayer';
+import WatchTabs from '../components/WatchTabs';
+import { useLiveSession } from '../hooks/useLiveSession';
 
 const Page = styled.div`padding: 1.25rem; max-width: 640px; margin: 0 auto;`;
 const HeaderRow = styled.div`display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; margin-bottom: 1rem;`;
-const Title = styled.h1`font-family: Georgia, serif; font-size: 1.4rem; color: var(--brown-dark); margin: 0;`;
+const Title = styled.h1`font-family: var(--font-display, Georgia, serif); font-size: 1.4rem; color: var(--brown-dark); margin: 0;`;
 const AddBtn = styled.button`
   background: linear-gradient(135deg, #78350f, #d97706); color: white; border: none;
   border-radius: 9px; padding: 0.5rem 0.85rem; font-size: 0.8rem; font-weight: 600; cursor: pointer;
@@ -73,6 +77,14 @@ const LightboxBtn = styled.button`
   border-radius: 9px; padding: 0.45rem 0.8rem; font-size: 0.82rem; font-weight: 600; cursor: pointer;
   &:hover { background: rgba(255, 255, 255, 0.26); }
 `;
+const Chips = styled.div`display: flex; gap: 0.4rem; overflow-x: auto; margin: -0.5rem 0 1rem; padding-bottom: 0.2rem; scrollbar-width: none;
+  button { flex-shrink: 0; border: 1.5px solid var(--border); background: var(--bg-card); color: var(--text-secondary); border-radius: 999px; padding: 0.35rem 0.85rem; font-size: 0.78rem; font-weight: 700; cursor: pointer; }
+  button[aria-pressed='true'] { background: #78350f; border-color: #78350f; color: white; }`;
+const Chapters = styled.details`margin-top: 0.7rem; font-size: 0.84rem;
+  summary { cursor: pointer; font-weight: 700; color: var(--text-secondary); }
+  button { display: flex; gap: 0.7rem; width: 100%; text-align: left; border: none; background: none; padding: 0.35rem 0.2rem; cursor: pointer; color: var(--text-primary); font: inherit; border-bottom: 1px solid var(--border); }
+  button:hover:not(:disabled) { background: var(--bg-secondary); transform: none; box-shadow: none; filter: none; }
+  b { color: var(--amber); font-variant-numeric: tabular-nums; min-width: 3.2rem; }`;
 const VideoFrame = styled.iframe`width: 100%; height: 320px; border: none; border-radius: 10px; margin-top: 0.5rem;`;
 
 function formatDate(iso) {
@@ -86,6 +98,8 @@ function formatDate(iso) {
 // Files in the private bucket have no permanent URL — a signed one is
 // requested only when the listener actually presses play.
 function StoredMediaPlayer({ video }) {
+  const [startAt, setStartAt] = useState(0);
+  const isYouTube = video.storage === 'youtube';
   const [url, setUrl] = useState('');
   const [parts, setParts] = useState(null);   // merged recordings: { urls, durations }
   const [open, setOpen] = useState(false);
@@ -97,9 +111,9 @@ function StoredMediaPlayer({ video }) {
 
   // Record how much of it this member watches (Admin → Video stats, and their own Stats page).
   useEffect(() => {
-    if (!url || parts || (isVideo && !open)) return undefined;   // merged videos track inside PartsPlayer
+    if (isYouTube || !url || parts || (isVideo && !open)) return undefined;   // merged and YouTube videos track inside their player
     return trackWatching(isVideo ? videoRef.current : audioRef.current, video);
-  }, [url, parts, open, isVideo, video]);
+  }, [url, parts, open, isVideo, isYouTube, video]);
 
   // Videos open wide in a lightbox; Escape closes it (browsers use Escape to
   // leave full screen first, so one press never does both).
@@ -115,8 +129,17 @@ function StoredMediaPlayer({ video }) {
     };
   }, [open]);
 
+  // Jump to a chapter: opens the player there, or seeks if it's already playing.
+  function jump(t) {
+    const el = isVideo ? videoRef.current : audioRef.current;
+    if (el && (open || !isVideo) && url) { el.currentTime = t; el.play?.()?.catch?.(() => {}); return; }
+    setStartAt(t);
+    handlePlay();
+  }
+
   async function handlePlay() {
     setError('');
+    if (isYouTube) { setUrl(video.youtubeId); setOpen(true); return; }
     if (url) { setOpen(true); return; }
     setLoading(true);
     try {
@@ -138,35 +161,52 @@ function StoredMediaPlayer({ video }) {
     else if (el.webkitEnterFullscreen) el.webkitEnterFullscreen(); // iPhone Safari only fullscreens the <video> itself
   }
 
+  const seekStart = (e) => { if (startAt) { e.currentTarget.currentTime = startAt; setStartAt(0); } };
+  const chapters = video.chapters?.length > 0 && !parts && (
+    <Chapters>
+      <summary>Chapters ({video.chapters.length})</summary>
+      {video.chapters.map((c, i) => <button key={i} type="button" onClick={() => jump(c.t)}><b>{formatClock(c.t)}</b><span>{c.title}</span></button>)}
+    </Chapters>
+  );
+
   if (!isVideo) {
     if (!url) {
       return (
         <>
           <PlayBtn onClick={handlePlay} disabled={loading}>{loading ? 'Loading…' : '▶ Play audio'}</PlayBtn>
           {error && <PlayError role="alert">{error}</PlayError>}
+          {chapters}
         </>
       );
     }
-    return <Player><audio ref={audioRef} controls autoPlay src={url} /></Player>;
+    return <><Player><audio ref={audioRef} controls autoPlay src={url} onLoadedMetadata={seekStart} /></Player>{chapters}</>;
   }
 
   return (
     <>
       <PlayBtn onClick={handlePlay} disabled={loading}>{loading ? 'Loading…' : '▶ Play video'}</PlayBtn>
       {error && <PlayError role="alert">{error}</PlayError>}
+      {chapters}
       {open && createPortal(
         <Lightbox role="dialog" aria-modal="true" aria-label={video.title} onClick={(e) => { if (e.target === e.currentTarget) setOpen(false); }}>
           <LightboxInner>
             <LightboxBar>
               <h4>{video.title}</h4>
               <BarBtns>
-                <LightboxBtn type="button" onClick={goFullScreen}>⛶ Full screen</LightboxBtn>
+                {!isYouTube && <LightboxBtn type="button" onClick={goFullScreen}>⛶ Full screen</LightboxBtn>}
                 <LightboxBtn type="button" onClick={() => setOpen(false)}>✕ Close</LightboxBtn>
               </BarBtns>
             </LightboxBar>
-            {parts
-              ? <PartsPlayer ref={videoRef} urls={parts.urls} durations={parts.durations} video={video} />
-              : <video ref={videoRef} controls autoPlay playsInline controlsList="nodownload" src={url} />}
+            {isYouTube
+              ? <YouTubePlayer ref={videoRef} id={video.youtubeId} video={video} startAt={startAt} />
+              : parts
+                ? <PartsPlayer ref={videoRef} urls={parts.urls} durations={parts.durations} video={video} />
+                : <video ref={videoRef} controls autoPlay playsInline controlsList="nodownload" src={url} onLoadedMetadata={seekStart} />}
+            {!parts && video.chapters?.length > 0 && (
+              <BarBtns style={{ flexWrap: 'wrap' }}>
+                {video.chapters.map((c, i) => <LightboxBtn key={i} type="button" onClick={() => jump(c.t)}>{formatClock(c.t)} {c.title}</LightboxBtn>)}
+              </BarBtns>
+            )}
           </LightboxInner>
         </Lightbox>,
         getOverlayRoot(),
@@ -183,7 +223,12 @@ export default function Videos({ userProfile }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
   const [thumbUrls, setThumbUrls] = useState({});
+  const [filter, setFilter] = useState('');
+  const [now, setNow] = useState(Date.now);
+  const { live } = useLiveSession({ profile: userProfile });
   const isAdmin = isAdminProfile(userProfile);
+  // Scheduled videos appear by themselves when their time comes.
+  useEffect(() => { const t = setInterval(() => setNow(Date.now()), 30_000); return () => clearInterval(t); }, []);
 
   function sortVideos(items) {
     return [...items].sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0));
@@ -206,12 +251,15 @@ export default function Videos({ userProfile }) {
     return () => unsubscribe();
   }, []);
 
-  const visibleVideos = videos.filter(v => canViewVideo(v.visibleTo, userProfile));
+  // Drafts and not-yet-published videos are only listed on Élan Admin.
+  const visibleVideos = videos.filter(v => canViewVideo(v.visibleTo, userProfile) && isPublished(v, now));
+  const filters = [...new Set(visibleVideos.flatMap(v => [v.series, v.level]).filter(Boolean))];
 
   const term = search.trim().toLowerCase();
   const filteredVideos = visibleVideos.filter((video) => {
+    if (filter && video.series !== filter && video.level !== filter) return false;
     if (!term) return true;
-    return [video.title, video.instructor, video.description, ...(video.tags || [])]
+    return [video.title, video.instructor, video.description, video.series, video.level, ...(video.tags || [])]
       .filter(Boolean)
       .some(text => String(text).toLowerCase().includes(term));
   });
@@ -228,6 +276,7 @@ export default function Videos({ userProfile }) {
 
   return (
     <Page>
+      <div style={{ marginBottom: '1rem' }}><WatchTabs tab="videos" isLive={Boolean(live)} /></div>
       <HeaderRow>
         <Title>Recorded Classes</Title>
         {isAdmin && <AddBtn onClick={() => navigate('/admin/videos')}>Manage</AddBtn>}
@@ -239,6 +288,12 @@ export default function Videos({ userProfile }) {
         value={search}
         onChange={(e) => setSearch(e.target.value)}
       />
+
+      {filters.length > 0 && (
+        <Chips role="group" aria-label="Filter">
+          {['', ...filters].map(f => <button key={f || 'all'} type="button" aria-pressed={filter === f} onClick={() => setFilter(f)}>{f || 'All'}</button>)}
+        </Chips>
+      )}
 
       {loading ? (
         <EmptyCard><EmptyBody>Loading…</EmptyBody></EmptyCard>
@@ -256,7 +311,7 @@ export default function Videos({ userProfile }) {
         </EmptyCard>
       ) : (
         filteredVideos.map((video) => {
-          const thumb = thumbUrls[video.id] || video.thumbnailUrl;
+          const thumb = thumbUrls[video.id] || video.thumbnailUrl || youtubeThumb(video.youtubeId);
           return (
             <Card key={video.id}>
               {thumb && <Thumb src={thumb} alt={video.title} />}
@@ -266,12 +321,12 @@ export default function Videos({ userProfile }) {
                 <MetaRow>
                   {video.instructor && <span><strong>Teacher:</strong> {video.instructor}</span>}
                   {video.date && <span>{formatDate(video.date)}</span>}
-                  {video.duration && <span><strong>Duration:</strong> {video.duration}</span>}
+                  {(video.duration || video.durationSec > 0) && <span><strong>Duration:</strong> {video.duration || formatClock(video.durationSec)}</span>}
                 </MetaRow>
-                {video.tags?.length > 0 && (
-                  <TagRow>{video.tags.map(t => <TagChip key={t}>{t}</TagChip>)}</TagRow>
+                {(video.series || video.level || video.tags?.length > 0) && (
+                  <TagRow>{[video.series, video.level, ...(video.tags || [])].filter(Boolean).map((t, i) => <TagChip key={`${t}-${i}`}>{t}</TagChip>)}</TagRow>
                 )}
-                {video.mediaKey && <StoredMediaPlayer video={video} />}
+                {(video.mediaKey || (video.storage === 'youtube' && video.youtubeId)) && <StoredMediaPlayer video={video} />}
                 {video.vimeoUrl && (
                   <VideoFrame
                     src={video.vimeoUrl}

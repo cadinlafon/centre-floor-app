@@ -1,3 +1,4 @@
+import { videoExtras } from '../../src/features/videos/shared.js';
 import { getDb, getCallerUser, readJsonBody, json, respond } from '../lib/server.js';
 import { queueNotification } from '../lib/notifyQueue.js';
 import { canViewVideo } from '../../src/utils/videoVisibility.js';
@@ -227,13 +228,14 @@ async function handleRequest(event) {
       const tags = Array.isArray(body.tags) ? body.tags.map(t => String(t).slice(0, 40)).slice(0, 20) : ['Live class'];
       const thumbnailKey = typeof body.thumbnailKey === 'string' && body.thumbnailKey.startsWith('thumbnails/') ? body.thumbnailKey : null;
       const date = /^\d{4}-\d{2}-\d{2}$/.test(String(body.date || '')) ? body.date : new Date().toISOString().slice(0, 10);
+      const extras = videoExtras(body);
       const video = await db.collection('videos').add({
         title, description: String(body.description || '').slice(0, 1000), instructor: String(body.instructor || rec.instructor || '').slice(0, 80),
         date, visibleTo, tags, category: 'Recorded Classes', storage: 'b2',
         mediaKey: rec.merged ? rec.parts[0].mediaKey : rec.mediaKey,
         ...(rec.merged ? { parts: rec.parts.map(p => ({ mediaKey: p.mediaKey, durationSec: p.durationSec || 0 })) } : {}),
         mediaName: `${title}.mp4`, mediaSize: rec.sizeBytes || 0, durationSec: rec.durationSec || 0,
-        mediaType: 'video', thumbnailKey, featured: false, pinned: false, source: 'live', liveSessionId: rec.sessionId || null, recordingId: ref.id,
+        mediaType: 'video', thumbnailKey, featured: false, ...extras, source: 'live', liveSessionId: rec.sessionId || null, recordingId: ref.id,
         createdBy: caller.id, createdAt: FieldValue.serverTimestamp(),
       });
       await ref.update({ status: 'published', videoId: video.id, name: title, publishedAt: FieldValue.serverTimestamp(), publishedBy: caller.id });

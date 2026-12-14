@@ -12,6 +12,7 @@ import { auth, db } from '../lib/firebase';
 import { uploadProfilePhoto } from '../lib/storage';
 import emailjs from '@emailjs/browser';
 import styled from 'styled-components';
+import NotificationSettings from '../features/notifications/Settings';
 
 const Page = styled.div`padding: 1.25rem; max-width: 480px; margin: 0 auto;`;
 
@@ -34,7 +35,7 @@ const AvatarWrap = styled.div`
 const BigAvatar = styled.div`
   width: 64px; height: 64px; border-radius: 50%; flex-shrink: 0;
   background: linear-gradient(135deg, #78350f, #d97706);
-  color: white; font-size: 1.6rem; font-weight: 700; font-family: Georgia, serif;
+  color: white; font-size: 1.6rem; font-weight: 700; font-family: var(--font-display, Georgia, serif);
   display: flex; align-items: center; justify-content: center;
   overflow: hidden;
 
@@ -54,7 +55,7 @@ const AvatarOverlay = styled.div`
 const HiddenFileInput = styled.input`display: none;`;
 
 const AvatarInfo = styled.div`
-  h2 { font-family: Georgia, serif; font-size: 1.2rem; color: var(--brown-dark); margin: 0 0 0.15rem; }
+  h2 { font-family: var(--font-display, Georgia, serif); font-size: 1.2rem; color: var(--brown-dark); margin: 0 0 0.15rem; }
   p  { font-size: 0.825rem; color: var(--text-muted); margin: 0; }
 `;
 const ClassBadge = styled.span`
@@ -150,7 +151,7 @@ const Modal = styled.div`
 const ModalCard = styled.div`
   background: var(--bg-card); border-radius: 16px; padding: 1.75rem; width: 100%; max-width: 360px;
   box-shadow: 0 8px 32px rgba(0,0,0,0.15);
-  h2 { font-family: Georgia, serif; color: var(--brown-dark); margin: 0 0 0.5rem; }
+  h2 { font-family: var(--font-display, Georgia, serif); color: var(--brown-dark); margin: 0 0 0.5rem; }
   p  { font-size: 0.875rem; color: var(--text-secondary); margin: 0 0 1.25rem; }
 `;
 const Select = styled.select`
@@ -625,6 +626,14 @@ export default function Account({ userProfile }) {
             )}
           </Row>
         </Card>
+      </Section>
+
+      {/* Notifications */}
+      <Section id="notifications">
+        <SectionLabel>Notifications</SectionLabel>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+          <NotificationSettings userProfile={userProfile} />
+        </div>
       </Section>
 
       {/* Sign out */}

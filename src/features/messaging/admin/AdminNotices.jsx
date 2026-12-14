@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { db } from "../../../lib/firebase";
-import { collection, getDocs, addDoc, updateDoc, deleteDoc, doc, serverTimestamp, query, where } from "firebase/firestore";
+import { collection, getDocs, addDoc, updateDoc, deleteDoc, doc, serverTimestamp, query, where, Timestamp } from "firebase/firestore";
 import { useModulePermissions } from "./permissions";
 import RichTextField from "./RichTextField";
 import ButtonsEditor from "./ButtonsEditor";
@@ -12,6 +12,10 @@ import { sanitizeStyle } from "../colors";
 import { stripRichText } from "../richTextFormat";
 import { announce } from "../../../lib/notify";
 import { NOTICE_KINDS } from "../../notifications/shared";
+import { scheduleNoticePush } from "../../notifications/schedule";
+import { noticeState } from "../notices";
+import { toDate, toLocalInput } from "../../../utils/dates";
+import { compressImage } from "../../../utils/images";
 import {
   OPTION_TYPES,
   blankField,
@@ -24,12 +28,14 @@ import {
   validateInputConfig,
 } from "../noticeInputs";
 
-const blankForm = { title: "", details: "", buttons: [], style: { preset: "default" }, active: true, pinned: false, audience: "all", kind: "general", notify: true, inputEnabled: false, inputFields: [blankField("text")], inputMessage: "", inputButtonText: "" };
+const blankForm = { title: "", details: "", buttons: [], style: { preset: "default" }, active: true, pinned: false, audience: "all", kind: "general", notify: true, inputEnabled: false, inputFields: [blankField("text")], inputMessage: "", inputButtonText: "", image: "", publishAt: "", expiresAt: "" };
 
 export default function AdminNotices() {
   const perms = useModulePermissions("notices");
   const [notices, setNotices] = useState([]);
   const [showForm, setShowForm] = useState(false);
+  const [filter, setFilter] = useState("all");
+  const [search, setSearch] = useState("");
   const [editing, setEditing] = useState(null);
   const [form, setForm] = useState(blankForm);
   const [viewingSubmissions, setViewingSubmissions] = useState(null);
@@ -70,7 +76,20 @@ export default function AdminNotices() {
   }, []);
 
   const openCreate = () => { setEditing(null); setForm(blankForm); setShowForm(true); };
-  const openEdit = (n) => { setEditing(n); setForm({ ...blankForm, ...n, buttons: buttonsForForm(n), style: sanitizeStyle(n.style), ...formFromNotice(n) }); setShowForm(true); };
+  const fillForm = (n) => ({ ...blankForm, ...n, buttons: buttonsForForm(n), style: sanitizeStyle(n.style), ...formFromNotice(n), image: n.image || "", publishAt: toLocalInput(n.publishAt), expiresAt: toLocalInput(n.expiresAt) });
+  const openEdit = (n) => { setEditing(n); setForm(fillForm(n)); setShowForm(true); };
+  // A copy starts switched off, so nothing goes out until it has been checked and enabled.
+  const duplicate = (n) => {
+    const { id, createdAt, ...rest } = fillForm(n); // eslint-disable-line no-unused-vars
+    setEditing(null); setForm({ ...rest, title: `${n.title} (copy)`, active: false, publishAt: "", expiresAt: "" }); setShowForm(true);
+  };
+  const pickImage = async (file) => {
+    if (!file) return;
+    try {
+      const image = await compressImage(file);
+      setForm((cur) => ({ ...cur, image }));
+    } catch (error) { alert(error.message); }
+  };
   const closeForm = () => { setShowForm(false); setEditing(null); };
 
   const handleSave = async () => {
@@ -80,11 +99,15 @@ export default function AdminNotices() {
     if (inputError) return alert(inputError);
     const buttonError = validateButtons(form.buttons);
     if (buttonError) return alert(buttonError);
+    const publishAt = form.publishAt ? new Date(form.publishAt) : null;
+    const expiresAt = form.expiresAt ? new Date(form.expiresAt) : null;
+    if (expiresAt && expiresAt <= (publishAt || new Date())) return alert("The end time must be after it goes live.");
+    const scheduled = Boolean(publishAt && publishAt > new Date());
     const buttons = sanitizeButtons(form.buttons);
     // The first website / page button is also written in the older single-button
     // fields so the Android app (which reads those) keeps showing a button.
     const first = buttons.find((b) => b.action === "url" || b.action === "page");
-    const { buttonEnabled, buttonText, buttonType, buttonValue, ...rest } = form; // eslint-disable-line no-unused-vars
+    const { id: _id, buttonEnabled, buttonText, buttonType, buttonValue, ...rest } = form; // eslint-disable-line no-unused-vars
     const payload = {
       ...rest,
       ...inputFieldsForSave(form),
@@ -94,19 +117,26 @@ export default function AdminNotices() {
       buttonText: first ? first.text : "",
       buttonType: first ? first.action : "url",
       buttonValue: first ? first.value : "",
+      publishAt: publishAt ? Timestamp.fromDate(publishAt) : null,
+      expiresAt: expiresAt ? Timestamp.fromDate(expiresAt) : null,
     };
     let noticeId = editing?.id;
     if (editing) await updateDoc(doc(db, "notices", editing.id), payload);
     else noticeId = (await addDoc(collection(db, "notices"), { ...payload, createdAt: serverTimestamp() })).id;
     // Push only when a notice goes live (new and active, or switched from off to on) — never for edits.
     // The notifications service also sends at most once per notice.
-    if (payload.active && payload.notify !== false && (!editing || editing.active === false)) announce("/notice-published", { noticeId });
+    const wasWaiting = editing && noticeState(editing) === "scheduled";
+    if (payload.active && payload.notify !== false) {
+      if (scheduled) await queuePush(noticeId, form.title, publishAt);
+      else if (!editing || editing.active === false || wasWaiting) announce("/notice-published", { noticeId });
+    }
     closeForm(); loadNotices();
   };
 
   const handleDelete = async (id) => {
     if (!perms.requireDelete()) return;
     if (!window.confirm("Delete this notice?")) return;
+    await dropQueuedPush(id);
     await deleteDoc(doc(db, "notices", id));
     const subsSnap = await getDocs(query(collection(db, "noticeSubmissions"), where("noticeId", "==", id)));
     await Promise.all(subsSnap.docs.map((d) => deleteDoc(doc(db, "noticeSubmissions", d.id))));
@@ -115,10 +145,26 @@ export default function AdminNotices() {
   const toggleActive = async (n) => {
     if (!perms.requireEdit()) return;
     await updateDoc(doc(db, "notices", n.id), { active: !n.active });
-    if (!n.active && n.notify !== false) announce("/notice-published", { noticeId: n.id });
+    if (!n.active && n.notify !== false) {
+      if (noticeState({ ...n, active: true }) === "scheduled") await queuePush(n.id, n.title, toDate(n.publishAt));
+      else announce("/notice-published", { noticeId: n.id });
+    }
     loadNotices();
   };
   const togglePin = async (n) => { if (!perms.requireEdit()) return; await updateDoc(doc(db, "notices", n.id), { pinned: !n.pinned }); loadNotices(); };
+
+  // The push for a scheduled notice waits in scheduledNotifications (one per notice).
+  const dropQueuedPush = async (noticeId) => {
+    try {
+      const snap = await getDocs(query(collection(db, "scheduledNotifications"), where("noticeId", "==", noticeId)));
+      await Promise.all(snap.docs.map((d) => deleteDoc(d.ref)));
+    } catch (error) { console.error("Could not clear the scheduled push:", error); }
+  };
+  const queuePush = async (noticeId, title, at) => {
+    await dropQueuedPush(noticeId);
+    try { await scheduleNoticePush({ noticeId, title: stripRichText(title), at }); }
+    catch (error) { console.error(error); alert("The notice was saved, but its notification couldn't be scheduled."); }
+  };
 
   const openSubmissions = async (n) => {
     setViewingSubmissions(n);
@@ -175,7 +221,7 @@ export default function AdminNotices() {
       {/* MODAL FORM — editor on the left, live visualizer on the right */}
       {showForm && (
         <div style={modalBg}>
-          <div style={wideModal}>
+          <div style={wideModal} role="dialog" aria-modal="true">
             <div style={wideHead}>
               <h2 style={modalTitle}>{editing ? "Edit Notice" : "Create Notice"}</h2>
               <div style={{ display: "flex", gap: "10px" }}>
@@ -222,6 +268,21 @@ export default function AdminNotices() {
                   <StyleEditor value={form.style} onChange={(style) => setForm((cur) => ({ ...cur, style }))} />
                 </div>
 
+                <div style={sectionBox}>
+                  <h3 style={sectionTitle}>Picture & timing</h3>
+                  <Field label="Picture (optional)">
+                    <input type="file" accept="image/*" onChange={(e) => { pickImage(e.target.files?.[0]); e.target.value = ""; }} style={input} />
+                  </Field>
+                  {form.image && (
+                    <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
+                      <img src={form.image} alt="" style={{ width: 90, height: 60, objectFit: "cover", borderRadius: 8 }} />
+                      <button type="button" style={actionBtn} onClick={() => setForm((cur) => ({ ...cur, image: "" }))}>Remove picture</button>
+                    </div>
+                  )}
+                  <Field label="Publish at (empty = right away)"><input type="datetime-local" value={form.publishAt} onChange={f("publishAt")} style={input} /></Field>
+                  <Field label="Take down at (empty = stays up)"><input type="datetime-local" value={form.expiresAt} onChange={f("expiresAt")} style={input} /></Field>
+                </div>
+
                 <InputFieldsEditor form={form} setForm={setForm} />
               </div>
 
@@ -234,14 +295,28 @@ export default function AdminNotices() {
       )}
 
       {/* LIST */}
-      {notices.map((n) => (
+      {notices.length > 0 && (
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 14 }}>
+          <input type="search" aria-label="Search notices" placeholder="Search notices…" value={search} onChange={(e) => setSearch(e.target.value)} style={{ ...input, flex: "1 1 200px", width: "auto" }} />
+          {[["all", "All"], ["live", "Live"], ["scheduled", "Scheduled"], ["expired", "Ended"], ["off", "Off"]].map(([id, label]) => (
+            <button key={id} type="button" aria-pressed={filter === id} onClick={() => setFilter(id)}
+              style={{ ...actionBtn, fontWeight: 700, ...(filter === id ? { background: "#78350f", borderColor: "#78350f", color: "#fff" } : {}) }}>
+              {label} {id === "all" ? notices.length : notices.filter((n) => noticeState(n) === id).length}
+            </button>
+          ))}
+        </div>
+      )}
+      {notices.filter((n) => (filter === "all" || noticeState(n) === filter) && (!search.trim() || `${n.title} ${n.details}`.toLowerCase().includes(search.trim().toLowerCase()))).map((n) => (
         <div key={n.id} style={card}>
           <div style={cardBody}>
             <div style={cardTitleRow}>
               <span style={cardTitle}>{stripRichText(n.title)}</span>
               <div style={badgeRow}>
                 {n.pinned && <Badge color="var(--color-e8f0fe)" text="var(--color-2a5ab5)" label="Pinned" />}
-                {n.active ? <Badge color="var(--color-dcfce7)" text="var(--color-166534)" label="Active" /> : <Badge color="var(--color-fee2e2)" text="var(--color-991b1b)" label="Disabled" />}
+                {noticeState(n) === "live" && <Badge color="var(--color-dcfce7)" text="var(--color-166534)" label="Live" />}
+                {noticeState(n) === "off" && <Badge color="var(--color-fee2e2)" text="var(--color-991b1b)" label="Disabled" />}
+                {noticeState(n) === "scheduled" && <Badge color="#dbeafe" text="#1e40af" label={`Goes live ${toDate(n.publishAt).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}`} />}
+                {noticeState(n) === "expired" && <Badge color="#e7e5e4" text="#57534e" label="Ended" />}
                 <Badge color="var(--color-f6e4b0)" text="var(--color-7a5a10)" label={n.audience === "all" ? "Everyone" : n.audience === "users" ? "Users" : n.audience === "admins" ? "Admins" : "Guests"} />
               </div>
             </div>
@@ -256,6 +331,7 @@ export default function AdminNotices() {
                 <button style={actionBtn} onClick={() => openEdit(n)}>Edit</button>
                 <button style={actionBtn} onClick={() => toggleActive(n)}>{n.active ? "Disable" : "Enable"}</button>
                 <button style={actionBtn} onClick={() => togglePin(n)}>{n.pinned ? "Unpin" : "Pin"}</button>
+                <button style={actionBtn} onClick={() => duplicate(n)}>Duplicate</button>
               </>
             )}
             <button style={actionBtn} onClick={() => openStats(n)}>Stats</button>
@@ -272,7 +348,7 @@ export default function AdminNotices() {
       {/* SUBMISSIONS MODAL */}
       {viewingSubmissions && (
         <div style={modalBg}>
-          <div style={modal}>
+          <div style={modal} role="dialog" aria-modal="true">
             <h2 style={modalTitle}>Submissions — {viewingSubmissions.title}</h2>
             <p style={pageSubtitle}>Submissions ({submissions.length})</p>
 
@@ -317,7 +393,7 @@ export default function AdminNotices() {
 
         return (
           <div style={modalBg}>
-            <div style={modal}>
+            <div style={modal} role="dialog" aria-modal="true">
               <h2 style={modalTitle}>Stats — {viewingStats.title}</h2>
 
               {loadingStats && <p style={empty}>Loading…</p>}
@@ -386,7 +462,7 @@ function Field({ label, children }) {
 }
 
 function Badge({ color, text, label }) {
-  return <span style={{ fontSize: "11px", padding: "3px 8px", borderRadius: "999px", background: color, color: text, fontFamily: "sans-serif" }}>{label}</span>;
+  return <span style={{ fontSize: "11px", padding: "3px 8px", borderRadius: "999px", background: color, color: text, fontFamily: "var(--font-body, sans-serif)" }}>{label}</span>;
 }
 
 function StatBlock({ label, total, unique }) {
@@ -418,59 +494,59 @@ function StatsSection({ title, entries, whoLabel }) {
 
 const page = { maxWidth: "860px" };
 const topRow = { display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: "24px" };
-const pageTitle = { fontSize: "26px", fontWeight: "normal", color: "var(--color-3d2200)", margin: "0 0 4px", fontFamily: "'Georgia', serif" };
-const pageSubtitle = { fontSize: "14px", color: "var(--color-9b7040)", fontFamily: "sans-serif", margin: 0 };
-const addBtn = { padding: "10px 18px", borderRadius: "10px", border: "none", background: "linear-gradient(135deg, var(--color-c97c2e), var(--color-a85e18))", color: "var(--color-fff8ee)", fontSize: "14px", fontFamily: "sans-serif", cursor: "pointer", boxShadow: "0 3px 10px rgba(160,80,20,0.25)", whiteSpace: "nowrap" };
+const pageTitle = { fontSize: "26px", fontWeight: "normal", color: "var(--color-3d2200)", margin: "0 0 4px", fontFamily: "var(--font-display, Georgia), serif" };
+const pageSubtitle = { fontSize: "14px", color: "var(--color-9b7040)", fontFamily: "var(--font-body, sans-serif)", margin: 0 };
+const addBtn = { padding: "10px 18px", borderRadius: "10px", border: "none", background: "linear-gradient(135deg, var(--color-c97c2e), var(--color-a85e18))", color: "var(--color-fff8ee)", fontSize: "14px", fontFamily: "var(--font-body, sans-serif)", cursor: "pointer", boxShadow: "0 3px 10px rgba(160,80,20,0.25)", whiteSpace: "nowrap" };
 
 const modalBg = { position: "fixed", inset: 0, background: "rgba(40,18,0,0.5)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 2000, padding: "20px" };
 const modal = { background: "var(--color-fffdf9)", border: "1px solid var(--color-eddfc8)", borderRadius: "20px", padding: "28px", width: "100%", maxWidth: "440px", display: "flex", flexDirection: "column", gap: "14px", maxHeight: "90vh", overflowY: "auto" };
-const modalTitle = { fontSize: "20px", fontWeight: "normal", color: "var(--color-3d2200)", fontFamily: "'Georgia', serif", margin: 0 };
-const fieldLabel = { fontSize: "11px", fontFamily: "sans-serif", color: "var(--color-9b7040)", letterSpacing: "0.06em", textTransform: "uppercase" };
-const input = { padding: "9px 12px", borderRadius: "10px", border: "1px solid var(--color-eddfc8)", background: "var(--color-fdf8f3)", fontSize: "14px", fontFamily: "sans-serif", color: "var(--color-3d2200)", outline: "none", width: "100%", boxSizing: "border-box" };
+const modalTitle = { fontSize: "20px", fontWeight: "normal", color: "var(--color-3d2200)", fontFamily: "var(--font-display, Georgia), serif", margin: 0 };
+const fieldLabel = { fontSize: "11px", fontFamily: "var(--font-body, sans-serif)", color: "var(--color-9b7040)", letterSpacing: "0.06em", textTransform: "uppercase" };
+const input = { padding: "9px 12px", borderRadius: "10px", border: "1px solid var(--color-eddfc8)", background: "var(--color-fdf8f3)", fontSize: "14px", fontFamily: "var(--font-body, sans-serif)", color: "var(--color-3d2200)", outline: "none", width: "100%", boxSizing: "border-box" };
 const checkRow = { display: "flex", gap: "16px", flexWrap: "wrap" };
-const checkLabel = { display: "flex", alignItems: "center", gap: "6px", fontSize: "13px", fontFamily: "sans-serif", color: "var(--color-5c3a1e)", cursor: "pointer" };
+const checkLabel = { display: "flex", alignItems: "center", gap: "6px", fontSize: "13px", fontFamily: "var(--font-body, sans-serif)", color: "var(--color-5c3a1e)", cursor: "pointer" };
 const modalActions = { display: "flex", gap: "10px", marginTop: "4px" };
-const saveBtn = { flex: 1, padding: "11px", borderRadius: "10px", border: "none", background: "linear-gradient(135deg, var(--color-c97c2e), var(--color-a85e18))", color: "var(--color-fff8ee)", fontSize: "14px", fontFamily: "sans-serif", cursor: "pointer" };
-const cancelBtn = { flex: 1, padding: "11px", borderRadius: "10px", border: "1px solid var(--color-eddfc8)", background: "transparent", color: "var(--color-7a4f10)", fontSize: "14px", fontFamily: "sans-serif", cursor: "pointer" };
+const saveBtn = { flex: 1, padding: "11px", borderRadius: "10px", border: "none", background: "linear-gradient(135deg, var(--color-c97c2e), var(--color-a85e18))", color: "var(--color-fff8ee)", fontSize: "14px", fontFamily: "var(--font-body, sans-serif)", cursor: "pointer" };
+const cancelBtn = { flex: 1, padding: "11px", borderRadius: "10px", border: "1px solid var(--color-eddfc8)", background: "transparent", color: "var(--color-7a4f10)", fontSize: "14px", fontFamily: "var(--font-body, sans-serif)", cursor: "pointer" };
 
 const card = { background: "var(--color-fffdf9)", border: "1px solid var(--color-eddfc8)", borderRadius: "16px", padding: "18px 20px", marginBottom: "12px", boxShadow: "0 2px 10px rgba(160,100,40,0.06)" };
 const cardBody = { marginBottom: "14px" };
 const cardTitleRow = { display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "10px", marginBottom: "8px", flexWrap: "wrap" };
-const cardTitle = { fontSize: "16px", color: "var(--color-3d2200)", fontFamily: "'Georgia', serif" };
+const cardTitle = { fontSize: "16px", color: "var(--color-3d2200)", fontFamily: "var(--font-display, Georgia), serif" };
 const badgeRow = { display: "flex", gap: "6px", flexWrap: "wrap" };
-const cardDetails = { fontSize: "13px", color: "var(--color-7a5530)", fontFamily: "sans-serif", lineHeight: 1.6, margin: 0 };
+const cardDetails = { fontSize: "13px", color: "var(--color-7a5530)", fontFamily: "var(--font-body, sans-serif)", lineHeight: 1.6, margin: 0 };
 const cardActions = { display: "flex", gap: "8px", flexWrap: "wrap", borderTop: "1px solid var(--color-f0e4d0)", paddingTop: "12px" };
-const actionBtn = { padding: "6px 12px", borderRadius: "8px", border: "1px solid var(--color-eddfc8)", background: "transparent", color: "var(--color-5c3a1e)", fontSize: "12px", fontFamily: "sans-serif", cursor: "pointer" };
+const actionBtn = { padding: "6px 12px", borderRadius: "8px", border: "1px solid var(--color-eddfc8)", background: "transparent", color: "var(--color-5c3a1e)", fontSize: "12px", fontFamily: "var(--font-body, sans-serif)", cursor: "pointer" };
 const wideModal = { background: "var(--color-fffdf9)", border: "1px solid var(--color-eddfc8)", borderRadius: "20px", padding: "22px 24px", width: "100%", maxWidth: "1180px", maxHeight: "92vh", overflowY: "auto", display: "flex", flexDirection: "column", gap: "16px" };
 const wideHead = { display: "flex", justifyContent: "space-between", alignItems: "center", gap: "12px", flexWrap: "wrap" };
 const editorGrid = { display: "grid", gridTemplateColumns: "minmax(0, 1fr) minmax(0, 1fr)", gap: "22px", alignItems: "start" };
 const editorCol = { display: "flex", flexDirection: "column", gap: "14px", minWidth: 0 };
 const previewCol = { position: "sticky", top: "0", minWidth: 0 };
 const sectionBox = { display: "flex", flexDirection: "column", gap: "10px", padding: "14px", borderRadius: "14px", border: "1px solid var(--color-eddfc8)", background: "var(--color-fdf8f3)" };
-const sectionTitle = { margin: 0, fontSize: "15px", fontWeight: "normal", color: "var(--color-3d2200)", fontFamily: "'Georgia', serif" };
-const sectionHint = { margin: 0, fontSize: "12px", color: "var(--color-9b7040)", fontFamily: "sans-serif", lineHeight: 1.5 };
-const cardMeta = { margin: "6px 0 0", fontSize: "11.5px", color: "var(--color-9b7040)", fontFamily: "sans-serif" };
-const empty = { textAlign: "center", color: "var(--color-b08050)", fontFamily: "sans-serif", fontStyle: "italic", padding: "40px 0" };
+const sectionTitle = { margin: 0, fontSize: "15px", fontWeight: "normal", color: "var(--color-3d2200)", fontFamily: "var(--font-display, Georgia), serif" };
+const sectionHint = { margin: 0, fontSize: "12px", color: "var(--color-9b7040)", fontFamily: "var(--font-body, sans-serif)", lineHeight: 1.5 };
+const cardMeta = { margin: "6px 0 0", fontSize: "11.5px", color: "var(--color-9b7040)", fontFamily: "var(--font-body, sans-serif)" };
+const empty = { textAlign: "center", color: "var(--color-b08050)", fontFamily: "var(--font-body, sans-serif)", fontStyle: "italic", padding: "40px 0" };
 const submissionRow = { display: "flex", flexDirection: "column", gap: "3px", padding: "10px 0", borderBottom: "1px solid var(--color-f0e4d0)" };
-const submissionValue = { fontSize: "14px", color: "var(--color-3d2200)", fontFamily: "sans-serif", wordBreak: "break-word" };
-const submissionMeta = { fontSize: "11px", color: "var(--color-9b7040)", fontFamily: "sans-serif" };
+const submissionValue = { fontSize: "14px", color: "var(--color-3d2200)", fontFamily: "var(--font-body, sans-serif)", wordBreak: "break-word" };
+const submissionMeta = { fontSize: "11px", color: "var(--color-9b7040)", fontFamily: "var(--font-body, sans-serif)" };
 
 const statsSummaryRow = { display: "flex", gap: "12px" };
 const statBlock = { flex: 1, background: "var(--color-fdf8f3)", border: "1px solid var(--color-eddfc8)", borderRadius: "12px", padding: "14px", textAlign: "center" };
-const statNumber = { fontSize: "26px", color: "var(--color-3d2200)", fontFamily: "'Georgia', serif" };
-const statLabel = { fontSize: "12px", color: "var(--color-7a5530)", fontFamily: "sans-serif", textTransform: "uppercase", letterSpacing: "0.04em", margin: "2px 0" };
-const statSub = { fontSize: "11px", color: "var(--color-9b7040)", fontFamily: "sans-serif" };
+const statNumber = { fontSize: "26px", color: "var(--color-3d2200)", fontFamily: "var(--font-display, Georgia), serif" };
+const statLabel = { fontSize: "12px", color: "var(--color-7a5530)", fontFamily: "var(--font-body, sans-serif)", textTransform: "uppercase", letterSpacing: "0.04em", margin: "2px 0" };
+const statSub = { fontSize: "11px", color: "var(--color-9b7040)", fontFamily: "var(--font-body, sans-serif)" };
 const statsSection = { marginTop: "8px" };
-const statsSectionTitle = { fontSize: "12px", color: "var(--color-9b7040)", fontFamily: "sans-serif", textTransform: "uppercase", letterSpacing: "0.05em", margin: "0 0 4px" };
+const statsSectionTitle = { fontSize: "12px", color: "var(--color-9b7040)", fontFamily: "var(--font-body, sans-serif)", textTransform: "uppercase", letterSpacing: "0.05em", margin: "0 0 4px" };
 const summaryBox = { margin: "10px 0 14px", padding: "14px", borderRadius: "12px", background: "var(--color-fdf8f3)", border: "1px solid var(--color-eddfc8)", display: "flex", flexDirection: "column", gap: "8px" };
-const summaryHeadline = { fontSize: "14px", color: "var(--color-3d2200)", fontFamily: "sans-serif" };
+const summaryHeadline = { fontSize: "14px", color: "var(--color-3d2200)", fontFamily: "var(--font-body, sans-serif)" };
 const summaryMuted = { color: "var(--color-9b7040)", fontSize: "12px" };
-const barRow = { display: "grid", gridTemplateColumns: "minmax(60px, 140px) 1fr auto", gap: "10px", alignItems: "center", fontFamily: "sans-serif", fontSize: "13px", color: "var(--color-5c3a1e)" };
+const barRow = { display: "grid", gridTemplateColumns: "minmax(60px, 140px) 1fr auto", gap: "10px", alignItems: "center", fontFamily: "var(--font-body, sans-serif)", fontSize: "13px", color: "var(--color-5c3a1e)" };
 const barLabel = { overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" };
 const barTrack = { height: "10px", borderRadius: "999px", background: "var(--color-eddfc8)", overflow: "hidden" };
 const barFill = { height: "100%", background: "linear-gradient(to right, var(--color-e08930), var(--color-c97c2e))", borderRadius: "999px" };
 const barCount = { fontSize: "12px", color: "var(--color-9b7040)", whiteSpace: "nowrap" };
 
-const summaryFieldTitle = { fontSize: "13px", fontWeight: "600", color: "var(--color-5c3a1e)", fontFamily: "sans-serif" };
+const summaryFieldTitle = { fontSize: "13px", fontWeight: "600", color: "var(--color-5c3a1e)", fontFamily: "var(--font-body, sans-serif)" };
 const answerLine = { display: "block" };
 const answerLabel = { color: "var(--color-9b7040)" };

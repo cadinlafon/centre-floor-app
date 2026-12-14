@@ -43,3 +43,6 @@ dist-ssr
 _backup
 .claude
 .agents
+
+# Files uploaded while running `npm run local`
+scripts/local/.data

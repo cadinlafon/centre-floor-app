@@ -195,7 +195,7 @@ export default function AdminPopups() {
       {/* EDITOR */}
       {form && (
         <div style={modalBg}>
-          <div style={wideModal}>
+          <div style={wideModal} role="dialog" aria-modal="true">
             <div style={wideHead}>
               <h2 style={modalTitle}>{editing?.id ? "Edit Popup" : "New Popup"}</h2>
               <div style={{ display: "flex", gap: "10px" }}>

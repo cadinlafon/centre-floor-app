@@ -29,6 +29,9 @@ export default function NoticeItem({ notice: n, user, preview = false }) {
           <RichText inline text={n.title} preview={preview} linkColor={st.accent || undefined} />
         </h4>
       )}
+      {typeof n.image === "string" && n.image.startsWith("data:image/") && (
+        <img src={n.image} alt="" style={{ display: "block", width: "100%", maxHeight: 320, objectFit: "cover", borderRadius: 10, margin: "0 0 8px" }} />
+      )}
       {n.details && <RichText text={n.details} preview={preview} linkColor={st.accent || undefined} style={{ ...noticeBody, color: text }} />}
 
       <ActionButtons

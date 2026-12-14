@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import styled, { keyframes } from 'styled-components';
+import { useTeacherChatBadge } from '../lib/teacherChat';
+import { useLiveSession } from '../hooks/useLiveSession';
 
 const Nav = styled.nav`
   position: fixed;
@@ -66,188 +68,86 @@ const TabLabel = styled.span`
 `;
 
 const fadeIn = keyframes`from { opacity: 0; } to { opacity: 1; }`;
-const slideUp = keyframes`from { transform: translateY(100%); } to { transform: translateY(0); }`;
+const popIn = keyframes`from { opacity: 0; transform: translateY(10px) scale(0.92); } to { opacity: 1; transform: none; }`;
+const blink = keyframes`0%, 100% { opacity: 1; } 50% { opacity: 0.35; }`;
 
 const Backdrop = styled.div`
   position: fixed;
   inset: 0;
-  background: rgba(40, 18, 0, 0.45);
+  background: rgba(40, 18, 0, 0.18);
   z-index: 999;
-  animation: ${fadeIn} 0.18s ease-out;
-
-  @media (prefers-reduced-motion: reduce) { animation: none; }
+  animation: ${fadeIn} 0.15s ease-out;
 `;
 
-// Full-screen on every device. On iOS, position: fixed is laid out inside #app-shell (see
-// GlobalStyles), so "inset: 0" is exactly the visible screen. Tiles grow to fill a phone screen;
-// tablets and laptops get more columns and larger tiles.
-const Sheet = styled.div`
+// A small menu that grows out of the More button, not a full screen.
+const Menu = styled.div`
   position: fixed;
-  inset: 0;
+  right: calc(8px + env(safe-area-inset-right));
+  bottom: calc(var(--bottomnav-height) + 8px);
   z-index: 1000;
-  display: flex;
-  flex-direction: column;
+  width: min(264px, calc(100vw - 16px));
+  padding: 8px;
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 6px;
   background: var(--bg-card, white);
-  padding: calc(16px + env(safe-area-inset-top)) calc(18px + env(safe-area-inset-right)) calc(18px + env(safe-area-inset-bottom)) calc(18px + env(safe-area-inset-left));
-  box-sizing: border-box;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  animation: ${slideUp} 0.24s cubic-bezier(.2,.9,.3,1);
+  border: 1.5px solid var(--border);
+  border-radius: 20px;
+  box-shadow: var(--shadow-lg);
+  transform-origin: bottom right;
+  animation: ${popIn} 0.2s cubic-bezier(0.2, 0.9, 0.3, 1.15);
 
-  @media (min-width: 600px) { padding-left: 32px; padding-right: 32px; }
   @media (prefers-reduced-motion: reduce) { animation: none; }
 `;
 
-const SheetHead = styled.div`
-  position: relative;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  min-height: 44px;
-  margin: 0 auto 16px;
-  width: 100%;
-  max-width: 1100px;
-  flex-shrink: 0;
-`;
-
-const SheetTitle = styled.h2`
-  text-align: center;
-  font-family: Georgia, serif;
-  font-weight: normal;
-  font-size: 1.35rem;
-  color: var(--brown-dark);
-  margin: 0;
-  letter-spacing: 0.02em;
-
-  @media (min-width: 1024px) { font-size: 1.6rem; }
-`;
-
-const CloseX = styled.button`
-  position: absolute;
-  right: 0;
-  top: 50%;
-  transform: translateY(-50%);
-  width: 44px;
-  height: 44px;
-  border-radius: 50%;
-  border: 1.5px solid var(--border);
-  background: var(--bg-primary);
-  color: var(--text-primary);
-  font-size: 1.1rem;
-  cursor: pointer;
-
-  &:hover { border-color: #8ac1cb; transform: translateY(-50%); box-shadow: none; }
-  &:focus-visible { outline: 2px solid #8ac1cb; outline-offset: 2px; }
-`;
-
-const Grid = styled.div`
-  flex: 1;
-  display: grid;
-  gap: 12px;
-  width: 100%;
-  margin: 0 auto;
-
-  /* Phone: two columns, tiles stretch to fill the screen. */
-  grid-template-columns: repeat(2, 1fr);
-  grid-auto-rows: minmax(96px, 1fr);
-
-  /* Tablet */
-  @media (min-width: 600px) {
-    grid-template-columns: repeat(3, 1fr);
-    grid-auto-rows: minmax(150px, 230px);
-    align-content: center;
-    gap: 16px;
-  }
-
-  /* Laptop / desktop: centered, generous tiles that don't stretch to absurd heights. */
-  @media (min-width: 1024px) {
-    flex: 0 1 auto;
-    margin: auto;
-    max-width: 1100px;
-    grid-template-columns: repeat(${p => Math.min(5, Math.max(2, p.$count))}, 1fr);
-    grid-auto-rows: 200px;
-    gap: 20px;
-  }
-
-  /* Phone held sideways: short screen, so keep tiles compact. */
-  @media (max-height: 500px) and (orientation: landscape) {
-    grid-template-columns: repeat(4, 1fr);
-    grid-auto-rows: minmax(84px, 1fr);
-  }
-`;
-
-const SheetBtn = styled.button`
+const MenuBtn = styled.button`
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 10px;
-  padding: 14px 10px;
-  border-radius: 18px;
-  border: 1.5px solid ${p => p.$active ? '#8ac1cb' : 'var(--border)'};
+  gap: 4px;
+  min-height: 68px;
+  padding: 8px 6px;
+  border-radius: 14px;
+  border: 1.5px solid ${p => p.$active ? '#8ac1cb' : 'transparent'};
   background: ${p => p.$active ? 'var(--bg-secondary)' : 'var(--bg-primary)'};
   cursor: pointer;
-  min-width: 0;
   transition: border-color 0.15s, background 0.15s, transform 0.12s;
 
   &:hover { border-color: #8ac1cb; }
-  &:active { transform: scale(0.97); }
+  &:active { transform: scale(0.96); }
   &:focus-visible { outline: 2px solid #8ac1cb; outline-offset: 2px; }
 
-  span.icon { font-size: 2.2rem; line-height: 1; }
-  span.label {
-    font-size: 0.95rem;
-    font-weight: 600;
-    color: var(--text-primary);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    max-width: 100%;
-  }
-
-  @media (min-width: 600px) {
-    gap: 14px;
-    span.icon { font-size: 3rem; }
-    span.label { font-size: 1.05rem; }
-  }
+  span.icon { font-size: 1.5rem; line-height: 1; }
+  span.label { font-size: 0.76rem; font-weight: 600; color: var(--text-primary); }
 `;
 
-const CloseBtn = styled.button`
-  flex-shrink: 0;
-  margin: 18px auto 0;
-  width: 100%;
-  max-width: 1100px;
-  padding: 14px;
-  border-radius: 14px;
-  border: 1.5px solid var(--border);
-  background: transparent;
-  color: var(--text-muted);
-  font-size: 0.95rem;
-  cursor: pointer;
-
-  &:focus-visible { outline: 2px solid #8ac1cb; outline-offset: 2px; }
+// Unread (Teacher Chat) or on-air (Watch) marker on a tab icon.
+const Marker = styled.span`
+  position: absolute;
+  top: -2px;
+  right: -7px;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #dc2626;
+  border: 1.5px solid var(--nav-bg);
+  animation: ${p => p.$pulse ? blink : 'none'} 1.3s ease-in-out infinite;
 `;
 
-const MAIN_TABS = [
-  { label: 'Home',       icon: '🏠', path: '/home' },
-  { label: 'Calendar',   icon: '📅', path: '/schedule' },
-  { label: 'Class Chat', icon: '💬', path: '/class-chat' },
-  { label: 'Videos',     icon: '🎬', path: '/videos' },
-  { label: 'Live classes', short: 'Live', icon: '🔴', path: '/live' },
-];
-
-const ADMIN_ITEM = { label: 'Admin',     icon: '🛡️', path: '/admin' };
+const ADMIN_ITEM = { label: 'Admin', icon: '🛡️', path: '/admin' };
 const MORE_ITEMS = [
-  { label: 'Live',     icon: '🔴', path: '/live' },
   { label: 'Dev Info', icon: '🧑‍💻', path: '/dev-info' },
-  { label: 'About',    icon: 'ℹ️', path: '/about' },
+  { label: 'About', icon: 'ℹ️', path: '/about' },
   { label: 'Resources', icon: '📚', path: '/resources' },
 ];
 
-export default function BottomNav({ isAdmin }) {
+export default function BottomNav({ userProfile, isAdmin }) {
   const location = useLocation();
   const navigate = useNavigate();
   const [showMore, setShowMore] = useState(false);
+  const chat = useTeacherChatBadge(userProfile?.uid);
+  const { live } = useLiveSession({ profile: userProfile });
 
   useEffect(() => {
     if (!showMore) return undefined;
@@ -258,6 +158,15 @@ export default function BottomNav({ isAdmin }) {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [showMore]);
 
+  const tabs = [
+    { label: 'Home', icon: '🏠', path: '/home' },
+    { label: 'Calendar', icon: '📅', path: '/schedule' },
+    { label: 'Class Chat', icon: '💬', path: '/class-chat' },
+    // Recorded videos and live classes share one tab.
+    { label: 'Watch', icon: '🎬', path: '/videos', also: ['/live'], marker: Boolean(live), pulse: true, hint: live ? 'a class is live now' : '' },
+    // The teacher sees their student list here; everyone else, their chat with the teacher.
+    { label: chat.isTeacher ? 'Student Chat' : 'Teacher Chat', icon: '🎓', path: '/teacher-chat', marker: chat.unread > 0, hint: chat.unread ? 'unread messages' : '' },
+  ];
   const topItems = [...(isAdmin ? [ADMIN_ITEM] : []), ...MORE_ITEMS];
 
   const path = location.pathname;
@@ -272,23 +181,24 @@ export default function BottomNav({ isAdmin }) {
   return (
     <>
       <Nav aria-label="Main">
-        {MAIN_TABS.map(tab => {
-          const active = isActive(tab.path);
+        {tabs.map(tab => {
+          const active = isActive(tab.path) || Boolean(tab.also?.some(isActive));
           return (
             <Tab key={tab.path} $active={active}
-              onClick={() => go(tab.path)}
-              aria-label={tab.label}
+              onClick={() => go(tab.marker && tab.also ? tab.also[0] : tab.path)}
+              aria-label={tab.hint ? `${tab.label}, ${tab.hint}` : tab.label}
               aria-current={active ? 'page' : undefined}
             >
               <TabIcon $active={active}>
                 {tab.icon}
+                {tab.marker && <Marker $pulse={tab.pulse} />}
               </TabIcon>
-              <TabLabel $active={active}>{tab.short || tab.label}</TabLabel>
+              <TabLabel $active={active}>{tab.label}</TabLabel>
             </Tab>
           );
         })}
-        <Tab $active={moreActive} onClick={() => setShowMore(true)}
-          aria-label="More" aria-haspopup="dialog" aria-expanded={showMore}
+        <Tab $active={moreActive} onClick={() => setShowMore(v => !v)}
+          aria-label="More" aria-haspopup="menu" aria-expanded={showMore}
         >
           <TabIcon $active={moreActive}>⋯</TabIcon>
           <TabLabel $active={moreActive}>More</TabLabel>
@@ -298,23 +208,14 @@ export default function BottomNav({ isAdmin }) {
       {showMore && (
         <>
           <Backdrop onClick={() => setShowMore(false)} />
-          <Sheet role="dialog" aria-modal="true" aria-label="More">
-            <SheetHead>
-              <SheetTitle>More</SheetTitle>
-              <CloseX type="button" onClick={() => setShowMore(false)} aria-label="Close">✕</CloseX>
-            </SheetHead>
-
-            <Grid $count={topItems.length}>
-              {topItems.map(item => (
-                <SheetBtn key={item.path} $active={isActive(item.path)} onClick={() => go(item.path)}>
-                  <span className="icon">{item.icon}</span>
-                  <span className="label">{item.label}</span>
-                </SheetBtn>
-              ))}
-            </Grid>
-
-            <CloseBtn onClick={() => setShowMore(false)}>Close</CloseBtn>
-          </Sheet>
+          <Menu role="menu" aria-label="More">
+            {topItems.map(item => (
+              <MenuBtn key={item.path} type="button" role="menuitem" $active={isActive(item.path)} onClick={() => go(item.path)}>
+                <span className="icon">{item.icon}</span>
+                <span className="label">{item.label}</span>
+              </MenuBtn>
+            ))}
+          </Menu>
         </>
       )}
     </>

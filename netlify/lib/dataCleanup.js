@@ -106,6 +106,36 @@ const STEPS = {
     ...wipeAll('messageReactions', 'messageReads', 'chatReads', 'chatTyping', 'savedMessages'),
   ],
   'chat-threads': [(ctx) => wipe(ctx, col(ctx, 'chatThreads'), { recursive: true })],
+  'scheduled-notifications': [
+    (ctx) => wipe(ctx, col(ctx, 'scheduledNotifications')),
+    (ctx) => wipe(ctx, col(ctx, 'notificationTemplates')),
+  ],
+  'teacher-chats': [
+    async (ctx) => {
+      // listDocuments also finds conversations that only have messages under them.
+      for (const thread of await col(ctx, 'teacherChats').listDocuments()) {
+        if (outOfTime(ctx)) return false;
+        const done = await wipe(ctx, thread.collection('messages'), {
+          prepare: async (docs) => {
+            const keysOf = (d) => (d.get('attachments') || []).map(a => a?.key).filter(Boolean);
+            const failed = await removeFiles(ctx, docs.flatMap(keysOf));
+            return new Set(docs.filter(d => keysOf(d).some(k => failed.has(k))).map(d => d.id));
+          },
+        });
+        if (!done) return false;
+        // A message whose file couldn't be removed keeps its conversation, so it can be retried.
+        if ((await thread.collection('messages').limit(1).get()).empty) await ctx.db.recursiveDelete(thread);
+      }
+      return true;
+    },
+    async (ctx) => {
+      for (const ref of await col(ctx, 'notifications').listDocuments()) {
+        if (!(await wipe(ctx, ref.collection('items').where('category', '==', 'direct')))) return false;
+      }
+      return true;
+    },
+    (ctx) => wipe(ctx, col(ctx, 'notificationEvents').where('type', '==', 'teacher-chat')),
+  ],
   'chat-shared': [
     (ctx) => wipe(ctx, col(ctx, 'chatShared'), {
       prepare: async (docs) => {
@@ -222,6 +252,8 @@ export const COUNTS = {
   'chat-messages': (ctx) => sum(ctx, ['messages']),
   'chat-threads': (ctx) => sum(ctx, ['chatThreads']),
   'chat-shared': (ctx) => sum(ctx, ['chatShared']),
+  'scheduled-notifications': (ctx) => sum(ctx, ['scheduledNotifications', 'notificationTemplates']),
+  'teacher-chats': async (ctx) => (await col(ctx, 'teacherChats').listDocuments()).length,
   'chat-board': (ctx) => n(col(ctx, 'messages').where('pinned', '==', true)),
   members: async (ctx) => (await n(col(ctx, 'users'))) - (await n(col(ctx, 'users').where('role', 'in', ADMIN_ROLES))),
   'access-requests': (ctx) => sum(ctx, ['accessRequests']),

@@ -11,7 +11,7 @@ import { NotificationsContext } from '../hooks/notificationsContext';
 import { refreshPush } from '../lib/push';
 import { linkTarget } from '../lib/adminSite';
 
-const CATEGORY_ICON = { chat: '💬', thread: '🧵', notice: '📌', class: '🗓️', liveSoon: '⏰', liveStarted: '🔴', general: '📣', admin: '🛡️' };
+const CATEGORY_ICON = { chat: '💬', mention: '💬', direct: '🎓', video: '🎬', thread: '🧵', notice: '📌', class: '🗓️', liveSoon: '⏰', liveStarted: '🔴', general: '📣', admin: '🛡️' };
 // Links from the Worker are absolute; keep in-app ones as router paths.
 const toPath = (link) => { const t = linkTarget(link); return t.path || t.href; };
 

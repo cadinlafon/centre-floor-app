@@ -186,3 +186,24 @@ test('out of time → stops part-way, and the next run carries on', async () => 
   assert.equal(await size('messages'), 0);
   assert.equal((await db.doc('messages/m1').get()).exists, false);
 });
+
+test('teacher chats and scheduled notifications: conversations, their files and alerts go; Class Chat stays', async () => {
+  await db.doc('chatSettings/teacher').set({ teacherId: 'coach' });
+  await db.doc('teacherChats/coach__ola').set({ teacherId: 'coach', studentId: 'ola' });
+  await db.doc('teacherChats/coach__ola/messages/a').set({ text: 'private', attachments: [{ key: 'direct/coach__ola/ola/u/a.pdf' }] });
+  await db.doc('teacherChats/coach__ola/reactions/a_coach').set({ emoji: '👍' });
+  await db.doc('teacherChats/coach__mia/messages/b').set({ text: 'no summary doc' });
+  await db.doc('notifications/ola/items/d').set({ category: 'direct', title: 'Teacher Chat' });
+  await db.doc('scheduledNotifications/s1').set({ kind: 'send' });
+  await db.doc('notificationTemplates/t1').set({ name: 'x' });
+  assert.equal((await del('boss', 'teacher-chats')).status, 200);
+  assert.equal((await db.collection('teacherChats').listDocuments()).length, 0);
+  assert.equal(await size('teacherChats/coach__ola/reactions'), 0);
+  assert.deepEqual(files.deleted, ['direct/coach__ola/ola/u/a.pdf']);
+  assert.equal(await exists('notifications/ola/items/d'), false);
+  assert.ok(await exists('messages/m1'));
+  assert.ok(await exists('chatSettings/teacher'));
+  await del('boss', 'scheduled-notifications');
+  assert.equal(await size('scheduledNotifications'), 0);
+  assert.equal(await size('notificationTemplates'), 0);
+});
