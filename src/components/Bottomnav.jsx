@@ -161,9 +161,10 @@ export default function BottomNav({ userProfile, isAdmin }) {
   const tabs = [
     { label: 'Home', icon: '🏠', path: '/home' },
     { label: 'Calendar', icon: '📅', path: '/schedule' },
-    { label: 'Class Chat', icon: '💬', path: '/class-chat' },
     // Recorded videos and live classes share one tab.
     { label: 'Watch', icon: '🎬', path: '/videos', also: ['/live'], marker: Boolean(live), pulse: true, hint: live ? 'a class is live now' : '' },
+    // The two chats sit next to each other.
+    { label: 'Class Chat', icon: '💬', path: '/class-chat' },
     // The teacher sees their student list here; everyone else, their chat with the teacher.
     { label: chat.isTeacher ? 'Student Chat' : 'Teacher Chat', icon: '🎓', path: '/teacher-chat', marker: chat.unread > 0, hint: chat.unread ? 'unread messages' : '' },
   ];

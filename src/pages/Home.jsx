@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import styled from 'styled-components';
+import styled, { keyframes } from 'styled-components';
 import { fetchUpcomingClasses } from '../lib/calendarFeed';
 import { useLiveSession } from '../hooks/useLiveSession';
 import { useNow } from '../hooks/useNow';
@@ -14,14 +14,46 @@ const Page = styled.div`
   padding-bottom: 2rem;
 `;
 
+const shimmer = keyframes`from { transform: translateX(-100%); } to { transform: translateX(100%); }`;
+
+// Stands in for the banner picture while it downloads, in the picture's own cream colour.
+const BannerSkeleton = styled.div`
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+
+  span {
+    display: block;
+    border-radius: 999px;
+    background: #efe4d6;
+  }
+
+  &::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(100deg, transparent 20%, rgba(255, 255, 255, 0.75) 50%, transparent 80%);
+    animation: ${shimmer} 1.4s ease-in-out infinite;
+  }
+
+  @media (prefers-reduced-motion: reduce) { &::after { animation: none; display: none; } }
+`;
+
 const Banner = styled.div`
   width: 100%;
   height: 400px;
   overflow: hidden;
   position: relative;
-  background: linear-gradient(135deg, #a46b25 0%, #d97706 100%);
+  background: #fbf7f2;
 
   img {
+    opacity: ${p => p.$loaded ? 1 : 0};
+    transition: opacity 0.35s ease;
     width: 100%;
     height: 100%;
     object-fit: cover;
@@ -268,6 +300,7 @@ function buildScheduleStatus(event) {
 
 export default function Home({ userProfile }) {
   const [scheduleStatus, setScheduleStatus] = useState(null);
+  const [bannerDone, setBannerDone] = useState(false);
   const [calendarLoading, setCalendarLoading] = useState(true);
   const [feed, setFeed] = useState({ classes: null, timeZone: null, failed: false }); // schedule table
   const navigate = useNavigate();
@@ -306,8 +339,21 @@ export default function Home({ userProfile }) {
 
   return (
     <Page>
-      <Banner>
-        <img src="/banners/Banner.png" alt="Centre Floor" />
+      <Banner $loaded={bannerDone}>
+        {!bannerDone && (
+          <BannerSkeleton aria-hidden="true">
+            <span style={{ width: 120, height: 120 }} />
+            <span style={{ width: '62%', maxWidth: 340, height: 44 }} />
+            <span style={{ width: '44%', maxWidth: 240, height: 14 }} />
+          </BannerSkeleton>
+        )}
+        <img
+          src="/banners/Banner.png" alt="Centre Floor"
+          // An already-cached picture can be complete before React hears its load event.
+          ref={img => { if (img?.complete && img.naturalWidth) setBannerDone(true); }}
+          onLoad={() => setBannerDone(true)}
+          onError={() => setBannerDone(true)}
+        />
         <WelcomeOverlay>
           <h2>Welcome back, {firstName}!</h2>
           <p> Èlan Fitness Method</p>
