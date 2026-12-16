@@ -4,6 +4,7 @@ import { sendPasswordResetEmail, signInWithEmailAndPassword, signOut } from 'fir
 import { doc, getDoc } from 'firebase/firestore';
 import { auth, db } from '@shared/lib/firebase';
 import { Btn, ErrorText, Field } from '../ui';
+import { recordUnlock } from '../lock/lockLogic';
 
 const Wrap = styled.div`min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 1.5rem; background: var(--bg-primary);`;
 const Card = styled.div`
@@ -27,6 +28,7 @@ export default function Login() {
     setBusy(true); setError(''); setNote('');
     try {
       const cred = await signInWithEmailAndPassword(auth, email.trim().toLowerCase(), password);
+      recordUnlock(cred.user.uid); // the password was just typed; don't ask for it again
       const profile = await getDoc(doc(db, 'users', cred.user.uid));
       if (!profile.exists() || !['admin', 'superadmin'].includes(profile.data().role)) {
         await signOut(auth);

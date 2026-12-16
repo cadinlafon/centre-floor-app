@@ -24,6 +24,12 @@ can open it without Safari's bars or a second sign-in. Admins are asked “Membe
 closing it or after 30 minutes away (`lib/appChooser.js`); a tapped notification skips the question and opens its page, and
 the ⇄ button in either top bar brings the question back. An admin-only change to `admin/` therefore needs `deploy:main` too.
 
+**Admin lock** (`admin/src/lock/`). Opening Élan Admin asks for Face ID / Touch ID, the account password or an optional PIN,
+and it locks again after 5 minutes without activity (uploads, data deletion and broadcasting don't count). **Admin → Advanced**
+sets up your own Face ID and PIN; a superadmin can turn the lock off, turn methods on or off, and change or disable the
+timeout. Like the PF app's, it locks the app on the device — Firestore rules still decide what an account may do. Face ID is
+set up per web address, so the separate admin site needs its own.
+
 **Recordings.** Classes record automatically while live (`recordingMode: 'auto'`, started by the once-a-minute job
 once video is flowing). When the class ends the recording appears in **Live → Recordings**. From there, or from
 **Videos → Add video → Live Studio recording** (no upload), it's added to the member library; the file stays owned by the

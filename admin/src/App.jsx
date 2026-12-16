@@ -17,6 +17,7 @@ import { useLiveAdmin } from './context/contexts';
 import { useDocument } from './hooks/useCollection';
 import Layout from './components/Layout';
 import Login from './pages/Login';
+import AdminLock from './lock/AdminLock';
 
 // Élan Admin — every admin tool in one place:
 //   App   /            overview, users, access, analytics, videos, video stats, billing, notices, popups
@@ -49,6 +50,7 @@ const Infrastructure = lazy(() => import('./pages/Infrastructure'));
 const Doctor = lazy(() => import('./pages/Doctor'));
 const Activity = lazy(() => import('./pages/Activity'));
 const Settings = lazy(() => import('./pages/Settings'));
+const Advanced = lazy(() => import('./pages/Advanced'));
 
 const Denied = styled.div`
   min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0.75rem; padding: 2rem 1.5rem; text-align: center; background: var(--bg-primary); color: var(--text-secondary);
@@ -99,6 +101,7 @@ export default function App() {
           <Route path="/*" element={
             <Gate>
               {(profile, liveAccess) => (
+                <AdminLock profile={profile}>
                 <LiveAdminProvider profile={profile}>
                   <WithBroadcast profile={profile}>
                     {/* Lets Admin → Popups "Try it" open a popup here; never shows popups on its own. */}
@@ -122,6 +125,7 @@ export default function App() {
                             <Route path="/notices" element={<Notices />} />
                             <Route path="/popups" element={<Popups />} />
                             <Route path="/notifications" element={<Notifications />} />
+                            <Route path="/advanced" element={<Advanced />} />
 
                             <Route path="/live" element={<LiveOnly allowed={liveAccess}><Studio /></LiveOnly>} />
                             <Route path="/live/classes" element={<LiveOnly allowed={liveAccess}><Classes /></LiveOnly>} />
@@ -143,6 +147,7 @@ export default function App() {
                     </PopupProvider>
                   </WithBroadcast>
                 </LiveAdminProvider>
+                </AdminLock>
               )}
             </Gate>
           } />

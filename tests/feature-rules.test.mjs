@@ -324,5 +324,27 @@ await t('only admins schedule, cancel and save templates', async () => {
 
 console.log(`\n${pass} passed, ${fail} failed`);
 if (fail) console.log('FAILED:', failures.join(' | '));
+console.log('\nadmin lock');
+await env.withSecurityRulesDisabled(async (ctx) => { await setDoc(doc(ctx.firestore(), 'users/boss'), { name: 'Boss', role: 'superadmin', status: 'approved' }); });
+const boss = env.authenticatedContext('boss').firestore();
+const lockSettings = { enabled: true, passkey: true, password: false, pin: false, timeoutEnabled: true, timeoutMinutes: 10, updatedAt: now, updatedBy: 'boss' };
+await t('only a superadmin changes the lock settings, and one way to unlock must stay on', async () => {
+  await assertFails(setDoc(doc(admin, 'adminSecurity/settings'), { ...lockSettings, enabled: false }));
+  await assertSucceeds(setDoc(doc(boss, 'adminSecurity/settings'), lockSettings));
+  await assertFails(setDoc(doc(boss, 'adminSecurity/settings'), { ...lockSettings, passkey: false }));
+  await assertFails(setDoc(doc(boss, 'adminSecurity/settings'), { ...lockSettings, timeoutMinutes: 0 }));
+  await assertSucceeds(getDoc(doc(admin, 'adminSecurity/settings')));
+  await assertFails(getDoc(doc(mia, 'adminSecurity/settings')));
+});
+await t('Face ID keys and PIN are private to their admin; a superadmin can only reset them', async () => {
+  await assertSucceeds(getDoc(doc(admin, 'adminKeys/admin1')));                       // not set up yet
+  await assertSucceeds(setDoc(doc(admin, 'adminKeys/admin1'), { pin: { salt: 's', hash: 'h' }, updatedAt: now }));
+  await assertFails(getDoc(doc(boss, 'adminKeys/admin1')));
+  await assertFails(setDoc(doc(boss, 'adminKeys/admin1'), { pin: { salt: 'x', hash: 'y' } }));
+  await assertFails(setDoc(doc(mia, 'adminKeys/mia'), { passkeys: [] }));
+  await assertFails(setDoc(doc(admin, 'adminKeys/admin1'), { role: 'superadmin' }, { merge: true }));
+  await assertSucceeds(deleteDoc(doc(boss, 'adminKeys/admin1')));
+});
+
 await env.cleanup();
 process.exit(fail ? 1 : 0);

@@ -636,6 +636,23 @@ service cloud.firestore {
     }
     // notificationDevices, notificationOutbox, notificationQueue: server only (default deny below).
 
+    // Élan Admin's lock screen (Admin → Advanced). Every admin reads the settings; a superadmin changes them.
+    match /adminSecurity/settings {
+      allow get: if isAdmin();
+      allow create, update: if isSuperAdmin()
+        && request.resource.data.keys().hasOnly(['enabled', 'passkey', 'password', 'pin', 'timeoutEnabled', 'timeoutMinutes', 'updatedAt', 'updatedBy'])
+        && (request.resource.data.passkey == true || request.resource.data.password == true || request.resource.data.pin == true)
+        && request.resource.data.timeoutMinutes is int
+        && request.resource.data.timeoutMinutes >= 1 && request.resource.data.timeoutMinutes <= 240;
+    }
+    // Each admin's own Face ID keys and PIN hash. A superadmin may delete one to reset a lock-out.
+    match /adminKeys/{uid} {
+      allow get: if isOwner(uid) && isAdmin();
+      allow create, update: if isOwner(uid) && isAdmin()
+        && request.resource.data.keys().hasOnly(['passkeys', 'pin', 'updatedAt']);
+      allow delete: if isSuperAdmin();
+    }
+
     match /{document=**} { allow read, write: if false; }
   }
 }

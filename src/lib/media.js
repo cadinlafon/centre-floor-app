@@ -1,3 +1,4 @@
+import { markAdminBusy } from './adminBusy';
 import { auth } from './firebase';
 import { apiUrl } from './serverUrl';
 import { chatUploadError } from '../utils/chatFiles';
@@ -49,7 +50,8 @@ export function uploadToSignedUrl(url, file, contentType, onProgress) {
     xhr.onabort = () => reject(new Error('Upload cancelled.'));
     xhr.send(file);
   });
-  return { promise, abort: () => xhr.abort() };
+  const done = markAdminBusy(); // an upload isn't inactivity
+  return { promise: promise.finally(done), abort: () => xhr.abort() };
 }
 
 /** Uploads a chat attachment to B2 and returns the descriptor stored on the

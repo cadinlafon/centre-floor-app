@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { NavLink, useLocation } from 'react-router-dom';
+import { Link, NavLink, useLocation } from 'react-router-dom';
 import styled, { keyframes } from 'styled-components';
 import { signOutAndForgetDevice } from '@shared/lib/push';
 import { useTheme } from '@shared/hooks/useTheme';
@@ -8,6 +8,9 @@ import { useTeacherChatBadge } from '@shared/lib/teacherChat';
 import { formatDuration } from '@shared/features/live/shared/summary.js';
 import { CHOOSER_URL, IN_MEMBER_APP, MEMBER_SITE_URL } from '../config';
 import { useBroadcast, useLiveAdmin } from '../context/contexts';
+import { markAdminBusy } from '@shared/lib/adminBusy';
+import { useAdminLock } from '../lock/context';
+import { clearUnlock, passkeysSupported } from '../lock/lockLogic';
 import { Banner, Btn, Pill } from '../ui';
 
 // Phones and iPads: the sidebar gives way to a floating bottom bar and a slide-up menu.
@@ -97,7 +100,7 @@ const Sheet = styled.div`
 const NAV = [
   { group: 'App', items: [
     ['/', '📊', 'Overview'], ['/users', '👥', 'Users'], ['/student-chat', '🎓', 'Student Chat'], ['/access', '✅', 'Access Approval'], ['/registration', '📝', 'Registration'], ['/absences', '🙋', 'Can’t Make It'], ['/analytics', '📈', 'App Analytics'],
-    ['/videos', '🎬', 'Videos'], ['/video-stats', '📉', 'Video Stats'], ['/billing', '💳', 'Billing'], ['/notices', '📌', 'Notices'], ['/popups', '🪟', 'Popups'], ['/notifications', '🔔', 'Notifications'], ['/data', '🗄️', 'Data'],
+    ['/videos', '🎬', 'Videos'], ['/video-stats', '📉', 'Video Stats'], ['/billing', '💳', 'Billing'], ['/notices', '📌', 'Notices'], ['/popups', '🪟', 'Popups'], ['/notifications', '🔔', 'Notifications'], ['/data', '🗄️', 'Data'], ['/advanced', '🔐', 'Advanced'],
   ] },
   { group: 'Live', live: true, items: [
     ['/live', '🎥', 'Studio'], ['/live/classes', '🗓', 'Classes'], ['/live/viewers', '🙋', 'Viewers'], ['/live/analytics', '📈', 'Live Analytics'],
@@ -145,13 +148,22 @@ export default function Layout({ children, liveAccess = true }) {
   ];
   const onTab = to => (to === '/' ? pathname === '/' : pathname === to || pathname.startsWith(`${to}/`));
   // Inside the member app this signs out there too, so this phone stops getting their notifications.
-  const signOutSafely = () => { if (!broadcasting || confirm('You are broadcasting. Signing out will stop the camera. Continue?')) signOutAndForgetDevice(); };
+  const signOutSafely = () => { if (!broadcasting || confirm('You are broadcasting. Signing out will stop the camera. Continue?')) { clearUnlock(); signOutAndForgetDevice(); } };
   // Leaving the page stops a broadcast, so ask first.
   const leaveTo = (url) => { if (!broadcasting || confirm('You are broadcasting. Leaving this page will stop the camera. Continue?')) window.location.assign(url); };
 
   const broadcasting = ['live', 'reconnecting'].includes(state.phase);
   useEffect(() => (IN_MEMBER_APP ? watchStudio(() => broadcasting) : undefined), [broadcasting]);
   const onAir = Boolean(liveSession);
+  // Running a class isn't inactivity, even with nobody touching the screen.
+  const running = broadcasting || (onAir && pathname.startsWith('/live'));
+  useEffect(() => (running ? markAdminBusy() : undefined), [running]);
+
+  // Offer Face ID once on a device that doesn't have it yet.
+  const lock = useAdminLock();
+  const [hideFaceOffer, setHideFaceOffer] = useState(() => localStorage.getItem('elan:face-offer') === 'no');
+  const offerFace = !hideFaceOffer && pathname !== '/advanced' && lock.settings.enabled && lock.settings.passkey
+    && passkeysSupported() && !(lock.keys?.passkeys || []).some(p => p.host === lock.host);
   const elapsed = liveSession?.startedAt ? formatDuration((now - liveSession.startedAt) / 1000) : '';
 
   // Alerts: this device's own camera problems, or the server noticing the host vanished (other device).
@@ -205,6 +217,12 @@ export default function Layout({ children, liveAccess = true }) {
         </Side>
         <Main>
           {ann && <Banner $tone="warn">🛠 {ann}</Banner>}
+          {offerFace && (
+            <Banner>
+              Unlock Admin with Face ID next time. <Link to="/advanced">Set it up</Link>
+              {' · '}<button type="button" onClick={() => { localStorage.setItem('elan:face-offer', 'no'); setHideFaceOffer(true); }} style={{ background: 'none', border: 0, padding: 0, color: 'inherit', textDecoration: 'underline', cursor: 'pointer', font: 'inherit' }}>Not now</button>
+            </Banner>
+          )}
           {alerts.map(a => <Banner key={a.id} $tone={a.tone} role="alert">{a.text}</Banner>)}
           {children}
         </Main>
