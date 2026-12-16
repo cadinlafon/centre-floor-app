@@ -10,13 +10,14 @@ import { MEMBER_SITE_URL } from '../config';
 import { useBroadcast, useLiveAdmin } from '../context/contexts';
 import { Banner, Btn, Pill } from '../ui';
 
-// Phones, upright or on their side: the sidebar gives way to a bottom bar and a slide-up menu.
-const PHONE = '@media (max-width: 860px), (pointer: coarse) and (max-height: 500px)';
+// Phones and iPads: the sidebar gives way to a floating bottom bar and a slide-up menu.
+// Same rule as --nav-gap in GlobalStyles.
+const PHONE = '@media (max-width: 860px), (pointer: coarse) and (max-width: 1400px)';
 
 const Shell = styled.div`
   min-height: 100vh; background: var(--bg-primary); display: flex; flex-direction: column;
   --admin-top: calc(54px + env(safe-area-inset-top));
-  --admin-tabs: calc(60px + env(safe-area-inset-bottom));
+  --admin-tabs: calc(var(--nav-height) + var(--nav-gap)); /* the floating bar and the air under it */
 `;
 const Top = styled.header`
   position: sticky; top: 0; z-index: 100; display: flex; align-items: center; gap: 0.9rem; flex-wrap: wrap;
@@ -53,20 +54,20 @@ const Main = styled.main`
 const Tabs = styled.nav`
   display: none;
   ${PHONE} {
-    display: flex; position: fixed; left: 0; right: 0; bottom: 0; z-index: 90; height: var(--admin-tabs);
-    padding: 0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
-    background: var(--bg-card); border-top: 1.5px solid var(--border); box-shadow: 0 -2px 12px rgba(92, 45, 10, 0.08);
+    display: flex; position: fixed; z-index: 90; height: var(--nav-height); bottom: var(--nav-gap);
+    left: max(12px, env(safe-area-inset-left)); right: max(12px, env(safe-area-inset-right)); max-width: 560px; margin: 0 auto; padding: 0 5px;
+    background: var(--bg-card); border: 1.5px solid var(--border); border-radius: 999px; box-shadow: 0 10px 28px rgba(60, 30, 0, 0.18);
   }
   html[data-keyboard-open] & { display: none; }
   a, button {
-    flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; position: relative;
+    flex: 1; min-width: 0; margin: 5px 0; border-radius: 999px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; position: relative;
     border: 0; background: none; cursor: pointer; text-decoration: none; color: var(--text-muted); font-size: 0.66rem; font-weight: 600;
     -webkit-tap-highlight-color: transparent;
   }
-  .icon { font-size: 1.25rem; line-height: 1; padding: 3px 14px; border-radius: 999px; transition: background-color 0.18s ease; }
+  .icon { font-size: 1.2rem; line-height: 1; padding: 2px 12px; border-radius: 999px; transition: background-color 0.18s ease; }
   .on { color: var(--brown-dark); font-weight: 800; }
   .on .icon { background: var(--bg-secondary); }
-  .count { position: absolute; top: 6px; left: calc(50% + 8px); min-width: 17px; height: 17px; padding: 0 4px; border-radius: 999px; background: #dc2626; color: white; font-size: 0.62rem; display: inline-flex; align-items: center; justify-content: center; }
+  .count { position: absolute; top: 1px; left: calc(50% + 8px); min-width: 17px; height: 17px; padding: 0 4px; border-radius: 999px; background: #dc2626; color: white; font-size: 0.62rem; display: inline-flex; align-items: center; justify-content: center; }
 `;
 
 const fade = keyframes`from { opacity: 0; } to { opacity: 1; }`;

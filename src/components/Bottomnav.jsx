@@ -4,6 +4,9 @@ import styled, { keyframes } from 'styled-components';
 import { useTeacherChatBadge } from '../lib/teacherChat';
 import { useLiveSession } from '../hooks/useLiveSession';
 
+// Phones and iPads (matches --nav-gap in GlobalStyles).
+const FLOAT = '@media (max-width: 860px), (pointer: coarse) and (max-width: 1400px)';
+
 const Nav = styled.nav`
   position: fixed;
   bottom: 0;
@@ -16,6 +19,19 @@ const Nav = styled.nav`
   align-items: stretch;
   z-index: 100;
   box-shadow: 0 -2px 12px rgba(120, 53, 15, 0.07);
+
+  ${FLOAT} {
+    height: var(--nav-height);
+    left: 12px;
+    right: 12px;
+    bottom: var(--nav-gap);
+    max-width: 560px;
+    margin: 0 auto;
+    padding: 0 5px;
+    border: 1.5px solid var(--border);
+    border-radius: 999px;
+    box-shadow: 0 10px 28px rgba(60, 30, 0, 0.18);
+  }
 `;
 
 const Tab = styled.button`
@@ -47,6 +63,27 @@ const Tab = styled.button`
   &:hover { background: var(--bg-secondary); }
   &:hover:not(:disabled) { transform: none; box-shadow: none; filter: none; }
   &:focus-visible { outline: 2px solid #8ac1cb; outline-offset: -2px; }
+
+  /* In the bubble: tabs take the room their names need, and the current one gets a soft pill. */
+  ${FLOAT} {
+    flex: 1 1 auto;
+    min-width: 0;
+    margin: 5px 0;
+    border-radius: 999px;
+    isolation: isolate;
+
+    &::before {
+      top: 0;
+      bottom: 0;
+      left: 1px;
+      right: 1px;
+      height: auto;
+      z-index: -1;
+      border-radius: 999px;
+      background: ${p => p.$active ? 'rgba(138, 193, 203, 0.2)' : 'transparent'};
+    }
+    &:hover { background: none; }
+  }
 `;
 
 const TabIcon = styled.span`
@@ -95,6 +132,8 @@ const Menu = styled.div`
   border-radius: 20px;
   box-shadow: var(--shadow-lg);
   transform-origin: bottom right;
+  /* Lines up with the right end of the floating bar. */
+  ${FLOAT} { right: max(12px, calc((100% - 560px) / 2)); }
   animation: ${popIn} 0.2s cubic-bezier(0.2, 0.9, 0.3, 1.15);
 
   @media (prefers-reduced-motion: reduce) { animation: none; }

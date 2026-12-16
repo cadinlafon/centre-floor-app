@@ -44,7 +44,9 @@ const GlobalStyles = createGlobalStyle`
 
     /* Layout */
     --topbar-height: 64px;
-    --bottomnav-height: 72px;
+    --bottomnav-height: 72px;  /* room to keep clear at the bottom of the screen */
+    --nav-height: 72px;        /* the bar itself */
+    --nav-gap: 0px;            /* air under a floating bar */
 
     /* Surfaces that aren't plain cards */
     --topbar-bg: linear-gradient(135deg, rgb(138, 193, 203) 0%, #8ac1cb 100%);
@@ -52,6 +54,15 @@ const GlobalStyles = createGlobalStyle`
     --skeleton-base: #f1e6d3;
     --skeleton-shine: #fbf3e6;
     color-scheme: light;
+  }
+
+  /* Phones and iPads: the bottom bar floats as a rounded bubble (computers keep it docked). */
+  @media (max-width: 860px), (pointer: coarse) and (max-width: 1400px) {
+    :root {
+      --nav-height: 62px;
+      --nav-gap: max(10px, env(safe-area-inset-bottom));
+      --bottomnav-height: calc(var(--nav-height) + var(--nav-gap) + 6px);
+    }
   }
 
   /* Dark mode — same warm palette, inverted. Light stays the default. */
