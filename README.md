@@ -12,12 +12,17 @@ There are two sites, sharing the same Firestore and server:
 
 | Part | Where | Who |
 | --- | --- | --- |
-| **Élan Admin** — every admin tool. *App:* overview, users, access approval, analytics, videos, video stats, billing, notices, popups. *Live* (`/live/…`): studio, classes, viewers, analytics, recordings, infrastructure, doctor, activity, settings | `admin/` → <https://admin-elanfitness.web.app> | admins (the Live section also needs live-manager access) |
+| **Élan Admin** — every admin tool. *App:* overview, users, access approval, analytics, videos, video stats, billing, notices, popups. *Live* (`/live/…`): studio, classes, viewers, analytics, recordings, infrastructure, doctor, activity, settings | `admin/` → <https://app.elanfitnessmethod.com/studio/> (inside the member app) and <https://admin-elanfitness.web.app> | admins (the Live section also needs live-manager access) |
 | **Member app** (incl. the live player, chat, polls, notes, mini player, diagnostics…) | `src/` → <https://centerfloorfitness.web.app> | members |
 
 The App pages are the files in `src/pages/admin/`, imported into `admin/` through the `@shared` alias. Every `/admin/…`
 path in the member app redirects to the same page on Élan Admin (`components/AdminRedirect.jsx`, `lib/adminSite.js`), and
 the old <https://live-centrefloor.web.app> redirects to `admin-elanfitness.web.app/live`.
+
+**One installed app for admins.** `npm run build` also builds Élan Admin into `dist/studio/`, so the installed member app
+can open it without Safari's bars or a second sign-in. Admins are asked “Member App or Admin?” when they open the app after
+closing it or after 30 minutes away (`lib/appChooser.js`); a tapped notification skips the question and opens its page, and
+the ⇄ button in either top bar brings the question back. An admin-only change to `admin/` therefore needs `deploy:main` too.
 
 **Recordings.** Classes record automatically while live (`recordingMode: 'auto'`, started by the once-a-minute job
 once video is flowing). When the class ends the recording appears in **Live → Recordings**. From there, or from
@@ -33,7 +38,7 @@ Shared logic (limits, health scoring, moderation filter, summaries) lives in `sr
 
 ### Commands
 ```bash
-npm run dev:admin       # Élan Admin on port 5191
+npm run dev:admin       # Élan Admin on port 5191 (`npm run local` also serves it at <member>/studio/)
 npm run build:admin     # → admin/dist
 npm run deploy:admin    # build + firebase deploy --only hosting:admin,hosting:live (live = the old URL, redirecting)
 npm run test:live-all   # shared logic + Firestore rules (emulator) + backend handler tests
@@ -43,7 +48,7 @@ npm run test:live-all   # shared logic + Firestore rules (emulator) + backend ha
 Server-side (Cloudflare Worker secrets): `LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`, and for recordings
 `LIVE_RECORDING_B2_KEY_ID` / `LIVE_RECORDING_B2_APP_KEY` (a Backblaze key restricted to the `recordings/` folder — never the main key).
 Browser: `VITE_SERVER_URL` (only to use a different server), `VITE_MEMBER_SITE_URL` (Élan Admin "Member app" link),
-`VITE_ADMIN_URL` (where the member app's admin links go; defaults to `https://admin-elanfitness.web.app`).
+`VITE_ADMIN_URL` (the separate admin site; its old notification links open `/studio` instead).
 
 ### Local end-to-end testing (no camera needed)
 `VITE_USE_EMULATORS=1` points either app at the Firebase Auth (9099) + Firestore (8085) emulators (override with `VITE_AUTH_EMULATOR_PORT` / `VITE_FIRESTORE_EMULATOR_PORT`), and

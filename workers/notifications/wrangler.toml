@@ -17,7 +17,7 @@ routes = [{ pattern = "api.elanfitnessmethod.com", custom_domain = true }]
 FIREBASE_PROJECT_ID = "centerfloorfitness"
 ALLOWED_ORIGINS = "https://app.elanfitnessmethod.com,https://centerfloorfitness.web.app,https://centerfloorfitness.firebaseapp.com,https://admin-elanfitness.web.app,https://admin-elanfitness.firebaseapp.com"
 APP_URL = "https://app.elanfitnessmethod.com"
-ADMIN_URL = "https://admin-elanfitness.web.app"
+ADMIN_URL = "https://app.elanfitnessmethod.com/studio"
 STUDIO_TIME_ZONE = "America/Phoenix"
 # Free plan: 50 outbound requests per run (each push is one). On Workers Paid, raise to 900.
 SUBREQUEST_LIMIT = "50"

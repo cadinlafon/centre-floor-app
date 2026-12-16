@@ -23,6 +23,7 @@ import MiniPlayer from './features/live/MiniPlayer';
 import ViewportShell from './components/ViewportShell';
 import PopupProvider from './features/messaging/PopupProvider';
 import InstallPrompt from './components/InstallPrompt';
+import AppChooser from './components/AppChooser';
 // Pages - Admin
 
 // Components
@@ -120,7 +121,7 @@ export default function App() {
           <Route path="/notifications" element={<PrivateRoute {...privateProps}><Notifications userProfile={userProfile} /></PrivateRoute>} />
           <Route path="/subscription" element={<PrivateRoute {...privateProps}><Subscription userProfile={userProfile} /></PrivateRoute>} />
 
-          {/* ── Admin: everything lives in Élan Admin (admin-elanfitness.web.app) ── */}
+          {/* ── Admin: everything lives in Élan Admin (/studio) ── */}
           <Route path="/admin/*"          element={<AdminRedirect />} />
           <Route path="/admin"            element={<AdminRedirect />} />
 
@@ -131,6 +132,7 @@ export default function App() {
         </Suspense>
         )}
         <MiniPlayer />
+        <AppChooser isAdmin={['admin', 'superadmin'].includes(userProfile?.role)} />
         <InstallPrompt enabledFor={userProfile?.status === 'approved' ? userProfile.uid : null} />
       </PopupProvider>
       </ViewportShell>

@@ -82,8 +82,7 @@ const viteEnv = {
   VITE_NOTIFY_URL: `${api}/notify-api`,
   VITE_NOTIFY_FALLBACK_URL: '',
   VITE_MEMBER_SITE_URL: `http://localhost:${PORTS.member}`,
-  VITE_ADMIN_URL: `http://localhost:${PORTS.admin}`,
 };
-run('npx', ['vite', '--port', String(PORTS.member), '--strictPort'], viteEnv);
-run('npx', ['vite', '--config', 'admin/vite.config.js', '--port', String(PORTS.admin), '--strictPort'], viteEnv);
-console.log(`\n  Member app   http://localhost:${PORTS.member}\n  Élan Admin   http://localhost:${PORTS.admin}\n  Test logins  scripts/local/seed.mjs\n`);
+run('npx', ['vite', '--port', String(PORTS.member), '--strictPort'], { ...viteEnv, STUDIO_PROXY: `http://localhost:${PORTS.admin}` });
+run('npx', ['vite', '--config', 'admin/vite.config.js', '--port', String(PORTS.admin), '--strictPort'], { ...viteEnv, STUDIO_BASE: '/studio/' });
+console.log(`\n  Member app   http://localhost:${PORTS.member}\n  Élan Admin   http://localhost:${PORTS.member}/studio/\n  Test logins  scripts/local/seed.mjs\n`);

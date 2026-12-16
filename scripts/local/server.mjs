@@ -111,7 +111,7 @@ export async function startServers({ project, apiPort, storagePort }) {
     FIRESTORE_EMULATOR_HOST: process.env.FIRESTORE_EMULATOR_HOST,
     FIREBASE_AUTH_EMULATOR_HOST: process.env.FIREBASE_AUTH_EMULATOR_HOST,
     ALLOWED_ORIGINS: 'http://localhost:5180,http://localhost:5191',
-    APP_URL: 'http://localhost:5180', ADMIN_URL: 'http://localhost:5191',
+    APP_URL: 'http://localhost:5180', ADMIN_URL: 'http://localhost:5180/studio',
     SUBREQUEST_LIMIT: '1000',
   };
 

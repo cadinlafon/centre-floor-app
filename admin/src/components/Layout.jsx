@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import { NavLink, useLocation } from 'react-router-dom';
 import styled, { keyframes } from 'styled-components';
-import { signOut } from 'firebase/auth';
-import { auth } from '@shared/lib/firebase';
+import { signOutAndForgetDevice } from '@shared/lib/push';
 import { useTheme } from '@shared/hooks/useTheme';
+import { watchStudio } from '@shared/lib/appChooser';
 import { useTeacherChatBadge } from '@shared/lib/teacherChat';
 import { formatDuration } from '@shared/features/live/shared/summary.js';
-import { MEMBER_SITE_URL } from '../config';
+import { CHOOSER_URL, IN_MEMBER_APP, MEMBER_SITE_URL } from '../config';
 import { useBroadcast, useLiveAdmin } from '../context/contexts';
 import { Banner, Btn, Pill } from '../ui';
 
@@ -144,9 +144,13 @@ export default function Layout({ children, liveAccess = true }) {
     chat.isTeacher ? ['/student-chat', '🎓', 'Chat'] : ['/notices', '📌', 'Notices'],
   ];
   const onTab = to => (to === '/' ? pathname === '/' : pathname === to || pathname.startsWith(`${to}/`));
-  const signOutSafely = () => { if (!broadcasting || confirm('You are broadcasting. Signing out will stop the camera. Continue?')) signOut(auth); };
+  // Inside the member app this signs out there too, so this phone stops getting their notifications.
+  const signOutSafely = () => { if (!broadcasting || confirm('You are broadcasting. Signing out will stop the camera. Continue?')) signOutAndForgetDevice(); };
+  // Leaving the page stops a broadcast, so ask first.
+  const leaveTo = (url) => { if (!broadcasting || confirm('You are broadcasting. Leaving this page will stop the camera. Continue?')) window.location.assign(url); };
 
   const broadcasting = ['live', 'reconnecting'].includes(state.phase);
+  useEffect(() => (IN_MEMBER_APP ? watchStudio(() => broadcasting) : undefined), [broadcasting]);
   const onAir = Boolean(liveSession);
   const elapsed = liveSession?.startedAt ? formatDuration((now - liveSession.startedAt) / 1000) : '';
 
@@ -178,8 +182,11 @@ export default function Layout({ children, liveAccess = true }) {
         {onAir && <span style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', fontVariantNumeric: 'tabular-nums' }}>⏱ {elapsed}{server?.viewers != null ? ` · 👁 ${server.viewers}` : ''}</span>}
         <span className="grow" />
         <span className="wide" style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>{profile?.name}</span>
+        <Btn $sm onClick={() => leaveTo(CHOOSER_URL)} aria-label="Switch app" title="Switch between Member App and Admin">⇄</Btn>
         <Btn $sm onClick={toggleTheme} aria-label="Toggle dark mode">{isDark ? '☀️' : '🌙'}</Btn>
-        <Btn className="wide" as="a" $sm href={MEMBER_SITE_URL} target="_blank" rel="noreferrer">Member app ↗</Btn>
+        {IN_MEMBER_APP
+          ? <Btn className="wide" $sm onClick={() => leaveTo('/home')}>Member app</Btn>
+          : <Btn className="wide" as="a" $sm href={MEMBER_SITE_URL} target="_blank" rel="noreferrer">Member app ↗</Btn>}
         <Btn className="wide" $sm onClick={signOutSafely}>Sign out</Btn>
       </Top>
       <Body>
@@ -234,7 +241,9 @@ export default function Layout({ children, liveAccess = true }) {
               </div>
             ))}
             <div className="foot">
-              <Btn as="a" href={MEMBER_SITE_URL} target="_blank" rel="noreferrer">Member app ↗</Btn>
+              {IN_MEMBER_APP
+                ? <Btn onClick={() => leaveTo('/home')}>Member app</Btn>
+                : <Btn as="a" href={MEMBER_SITE_URL} target="_blank" rel="noreferrer">Member app ↗</Btn>}
               <Btn onClick={signOutSafely}>Sign out</Btn>
             </div>
           </Sheet>

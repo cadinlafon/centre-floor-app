@@ -9,6 +9,8 @@ import react from '@vitejs/plugin-react'
 export default defineConfig({
   root: fileURLToPath(new URL('.', import.meta.url)),
   envDir: fileURLToPath(new URL('..', import.meta.url)),
+  // '/' for admin-elanfitness.web.app; '/studio/' for the copy inside the member app.
+  base: process.env.STUDIO_BASE || '/',
   plugins: [react()],
   resolve: { alias: { '@shared': fileURLToPath(new URL('../src', import.meta.url)) } },
   server: {

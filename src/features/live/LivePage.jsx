@@ -141,7 +141,7 @@ export default function LivePage({ userProfile }) {
       <Card>
         <span className="icon">🎥</span>
         <h2>No live class right now</h2>
-        <p>When a live class is scheduled or starts, it will show up here.{admin && <> <a href={adminUrl('/live/classes')} target="_blank" rel="noreferrer">Open Élan Admin → Live</a> to schedule one.</>}</p>
+        <p>When a live class is scheduled or starts, it will show up here.{admin && <> <a href={adminUrl('/live/classes')}>Open Élan Admin → Live</a> to schedule one.</>}</p>
         <p><Link to="/videos">Browse recorded classes</Link></p>
       </Card>
     );

@@ -11,6 +11,14 @@
       ],
       "rewrites": [
         {
+          "source": "/studio",
+          "destination": "/studio/index.html"
+        },
+        {
+          "source": "/studio/**",
+          "destination": "/studio/index.html"
+        },
+        {
           "source": "**",
           "destination": "/index.html"
         }
@@ -31,6 +39,24 @@
             {
               "key": "Cache-Control",
               "value": "public, max-age=31536000, immutable"
+            }
+          ]
+        },
+        {
+          "source": "/studio/assets/**",
+          "headers": [
+            {
+              "key": "Cache-Control",
+              "value": "public, max-age=31536000, immutable"
+            }
+          ]
+        },
+        {
+          "source": "/studio/**",
+          "headers": [
+            {
+              "key": "X-Robots-Tag",
+              "value": "noindex"
             }
           ]
         }

@@ -34,7 +34,7 @@ export default function NotificationsProvider({ uid, children }) {
   useEffect(() => {
     if (!uid) return undefined;
     refreshPush();
-    const onMsg = (e) => { if (e.data?.type === 'elan-open' && e.data.link) window.location.assign(e.data.link); };
+    const onMsg = (e) => { if (e.data?.type === 'elan-open' && e.data.link) window.location.assign(e.data.link); };   // may be a /studio page
     navigator.serviceWorker?.addEventListener('message', onMsg);
     return () => navigator.serviceWorker?.removeEventListener('message', onMsg);
   }, [uid]);

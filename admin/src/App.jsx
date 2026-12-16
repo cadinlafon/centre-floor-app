@@ -1,5 +1,5 @@
 import { lazy, Suspense } from 'react';
-import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import styled from 'styled-components';
 import { doc } from 'firebase/firestore';
 import { signOut } from 'firebase/auth';
@@ -10,7 +10,7 @@ import LoadingScreen from '@shared/components/LoadingScreen';
 import PopupProvider from '@shared/features/messaging/PopupProvider';
 import { useAuth } from '@shared/hooks/useAuth';
 import { auth, db } from '@shared/lib/firebase';
-import { MEMBER_SITE_URL } from './config';
+import { IN_MEMBER_APP, MEMBER_SITE_URL } from './config';
 import { LiveAdminProvider } from './context/LiveAdminProvider';
 import { BroadcastProvider } from './context/BroadcastProvider';
 import { useLiveAdmin } from './context/contexts';
@@ -61,7 +61,7 @@ const NoLive = styled.div`
 `;
 
 function DeniedScreen() {
-  return <Denied><h2>Admins only</h2><p>This account doesn’t have access to Élan Admin.</p><a href={MEMBER_SITE_URL}>Go to the member app</a><button type="button" onClick={() => signOut(auth)}>Sign out</button></Denied>;
+  return <Denied><h2>Admins only</h2><p>This account doesn’t have access to Élan Admin.</p><a href={IN_MEMBER_APP ? '/home' : MEMBER_SITE_URL}>Go to the member app</a><button type="button" onClick={() => signOut(auth)}>Sign out</button></Denied>;
 }
 
 /** Signed in as an admin. Also works out whether they may run live classes. */
@@ -92,7 +92,7 @@ export default function App() {
     <>
       <GlobalStyles />
       <AdminStyles />
-      <BrowserRouter>
+      <BrowserRouter basename={import.meta.env.BASE_URL.replace(/\/$/, '')}>
       <ViewportShell>
         <Routes>
           <Route path="/login" element={!loading && user && isAdmin ? <Navigate to="/" replace /> : <Login />} />
@@ -154,6 +154,7 @@ export default function App() {
 }
 
 function AdminPathRedirect() {
-  const rest = window.location.pathname.replace(/^\/admin/, '') || '/';
-  return <Navigate to={`${rest}${window.location.search}`} replace />;
+  const { pathname, search } = useLocation();
+  const rest = pathname.replace(/^\/admin/, '') || '/';
+  return <Navigate to={`${rest}${search}`} replace />;
 }

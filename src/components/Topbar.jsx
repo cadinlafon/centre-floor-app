@@ -5,6 +5,7 @@ import GlobalSearch from './GlobalSearch';
 import ProfileSidebar from './ProfileSidebar';
 import { useNotifications } from '../hooks/notificationsContext';
 import { useTheme } from '../hooks/useTheme';
+import { openChooser } from '../lib/appChooser';
 
 const Bar = styled.header`
   position: fixed;
@@ -145,6 +146,11 @@ export default function TopBar({ userProfile, isAdmin, handleSignOut }) {
       <Title to="/home">Élan Fitness Method</Title>
 
       <RightSide>
+        {isAdmin && (
+          <IconBtn type="button" onClick={openChooser} aria-label="Switch app" title="Switch between Member App and Admin">
+            ⇄
+          </IconBtn>
+        )}
         <IconBtn type="button" onClick={() => setSearchOpen(true)} aria-label="Search" title="Search (Ctrl/⌘ K)">
           🔍
         </IconBtn>
