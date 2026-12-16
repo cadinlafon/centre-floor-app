@@ -1,15 +1,11 @@
 import { auth } from './firebase';
+import { apiUrl } from './serverUrl';
 
-function getLiveUrl() {
-  const fromEnv = import.meta.env.VITE_LIVE_FUNCTION_URL;
-  return typeof fromEnv === 'string' && fromEnv.trim() ? fromEnv.trim() : '/.netlify/functions/live';
-}
-
-/** Calls the Netlify `live` function as the signed-in user. The function
+/** Calls the server’s `live` endpoint as the signed-in user. The server
  * decides what this person may do — nothing sensitive is decided here. */
 export async function callLive(action, payload = {}, { keepalive = false } = {}) {
   const token = auth.currentUser ? await auth.currentUser.getIdToken() : '';
-  const response = await fetch(getLiveUrl(), {
+  const response = await fetch(apiUrl('live'), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
     body: JSON.stringify({ action, ...payload }),

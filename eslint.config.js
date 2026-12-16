@@ -5,7 +5,7 @@ import reactRefresh from 'eslint-plugin-react-refresh'
 import { defineConfig, globalIgnores } from 'eslint/config'
 
 export default defineConfig([
-  globalIgnores(['dist', 'admin/dist', 'public', 'admin/public', '_backup']),
+  globalIgnores(['**/.wrangler', 'dist', 'admin/dist', 'public', 'admin/public', '_backup']),
   {
     files: ['src/**/*.{js,jsx}', 'admin/src/**/*.{js,jsx}'],
     extends: [
@@ -29,7 +29,7 @@ export default defineConfig([
     languageOptions: { globals: globals.node, sourceType: 'module' },
   },
   {
-    files: ['netlify/**/*.js'],
+    files: ['server/**/*.js'],
     extends: [js.configs.recommended],
     languageOptions: {
       globals: globals.node,

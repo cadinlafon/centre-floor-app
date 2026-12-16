@@ -1,6 +1,6 @@
 // `npm run local` — the whole app on this computer, with nothing touching production:
 //   Firebase emulators (sign-in + database, with this repo's firestore.rules)
-//   stand-ins for the Netlify functions, file storage and notifications Worker
+//   stand-ins for the server (server/ and the notifications Worker) and file storage
 //   the member app on http://localhost:5180 and Élan Admin on http://localhost:5191
 // Test accounts and sample data: scripts/local/seed.mjs. Everything resets on restart.
 import { spawn } from 'node:child_process';
@@ -78,11 +78,7 @@ const viteEnv = {
   VITE_FIREBASE_MESSAGING_SENDER_ID: '000000000000',
   VITE_FIREBASE_APP_ID: '1:000000000000:web:local',
   VITE_FIREBASE_VAPID_KEY: '',
-  VITE_CALENDAR_FUNCTION_URL: `${api}/.netlify/functions/calendar`,
-  VITE_MEDIA_FUNCTION_URL: `${api}/.netlify/functions/media`,
-  VITE_LIVE_FUNCTION_URL: `${api}/.netlify/functions/live`,
-  VITE_BILLING_FUNCTION_URL: `${api}/.netlify/functions/billing`,
-  VITE_ACCESS_FUNCTION_URL: `${api}/.netlify/functions/access`,
+  VITE_SERVER_URL: api,
   VITE_NOTIFY_URL: `${api}/notify-api`,
   VITE_NOTIFY_FALLBACK_URL: '',
   VITE_MEMBER_SITE_URL: `http://localhost:${PORTS.member}`,

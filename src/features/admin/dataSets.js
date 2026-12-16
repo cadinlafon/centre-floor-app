@@ -1,5 +1,5 @@
 // Élan Admin → Data: everything that can be deleted, and exactly what each option includes.
-// Shared by the admin page (what it shows) and the `data` Netlify function (what it deletes).
+// Shared by the admin page (what it shows) and the `data` server endpoint (what it deletes).
 // Pure data — no Firebase.
 
 export const DATA_GROUPS = [

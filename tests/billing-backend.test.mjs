@@ -14,10 +14,12 @@ const people = {
   coach: { id: 'coach', name: 'Coach', status: 'approved', role: 'admin' },
   pending: { id: 'pending', name: 'Pat', status: 'pending', role: 'student' },
 };
-const real = await import(`${ROOT}/netlify/lib/server.js`);
-mock.module(`${ROOT}/netlify/lib/server.js`, { namedExports: { ...real, getDb: () => db, getCallerUser: async (_d, ev) => people[ev.headers.get('x-test-user')] || null } });
-const { default: handler } = await import(`${ROOT}/netlify/functions/billing.js`);
-const { chargeClass } = await import(`${ROOT}/netlify/lib/billingCore.js`);
+// The database the server code is given: the Admin SDK, or the Worker's stand-in (see worker-backend-loader.mjs).
+const serverDb = process.env.WORKER_BACKEND ? (await import(`${ROOT}/workers/notifications/src/compat/firestore.js`)).getFirestore() : db;
+const real = await import(`${ROOT}/server/lib/server.js`);
+mock.module(`${ROOT}/server/lib/server.js`, { namedExports: { ...real, getDb: () => serverDb, getCallerUser: async (_d, ev) => people[ev.headers.get('x-test-user')] || null } });
+const { default: handler } = await import(`${ROOT}/server/functions/billing.js`);
+const { chargeClass } = await import(`${ROOT}/server/lib/billingCore.js`);
 
 const call = async (user, body) => {
   const res = await handler(new Request('http://t/billing', { method: 'POST', headers: user ? { 'x-test-user': user } : {}, body: JSON.stringify(body) }));
@@ -101,17 +103,17 @@ test('admin-adjust: admins only; never below zero; written to the ledger', async
 
 test('chargeClass: one session per class, rejoining is free, out of credits is refused', async () => {
   await db.doc('billing/mia').set({ packCredits: 1 });
-  assert.deepEqual(await chargeClass(db, { uid: 'mia', sessionId: 's1', title: 'Barre' }), { charged: true, source: 'pack' });
-  assert.equal((await chargeClass(db, { uid: 'mia', sessionId: 's1' })).already, true);
+  assert.deepEqual(await chargeClass(serverDb, { uid: 'mia', sessionId: 's1', title: 'Barre' }), { charged: true, source: 'pack' });
+  assert.equal((await chargeClass(serverDb, { uid: 'mia', sessionId: 's1' })).already, true);
   assert.equal((await get('billing/mia')).packCredits, 0);
-  assert.equal((await chargeClass(db, { uid: 'mia', sessionId: 's2' })).needsCredits, true);
-  const [both] = await Promise.all([chargeClass(db, { uid: 'mia', sessionId: 's3' }), chargeClass(db, { uid: 'mia', sessionId: 's3' })]);
+  assert.equal((await chargeClass(serverDb, { uid: 'mia', sessionId: 's2' })).needsCredits, true);
+  const [both] = await Promise.all([chargeClass(serverDb, { uid: 'mia', sessionId: 's3' }), chargeClass(serverDb, { uid: 'mia', sessionId: 's3' })]);
   assert.equal(both.needsCredits, true);
 });
 
 test('chargeClass races: two simultaneous joins to the same class charge once', async () => {
   await db.doc('billing/mia').set({ packCredits: 5 });
-  const results = await Promise.all([1, 2, 3].map(() => chargeClass(db, { uid: 'mia', sessionId: 'race' })));
+  const results = await Promise.all([1, 2, 3].map(() => chargeClass(serverDb, { uid: 'mia', sessionId: 'race' })));
   assert.equal(results.filter(r => r.charged).length, 1);
   assert.equal((await get('billing/mia')).packCredits, 4);
 });

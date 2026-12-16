@@ -317,6 +317,8 @@ async function liveCancelled(ctx, { sessionId }) {
 
 // ── admin alerts ─────────────────────────────────────────────────────────────
 const ADMIN_EVENTS = {
+  'usage-warning': (d, ctx) => ({ title: 'Daily limit warning', body: `About ${Math.round((d.count || 0) / 1000)},000 of today’s 100,000 server requests are used. New registrations pause at 92,000.`, link: adminUrl(ctx, '/') }),
+  'usage-paused': (d, ctx) => ({ title: 'Registrations paused for today', body: 'The server is almost at its daily limit. New sign-ups are asked to try again tomorrow.', link: adminUrl(ctx, '/') }),
   'access-request': (d, ctx) => ({ title: 'New User Access Request', body: `${clip(d.name, 40) || 'Someone'} requested ${d.type === 'online' ? 'online' : 'studio'} access.`, link: adminUrl(ctx, '/access') }),
   'invite-approved': (d, ctx) => ({ title: 'Invitation Approved', body: `${clip(d.name, 40) || 'A user'}’s invitation was approved${d.by ? ` by ${clip(d.by, 30)}` : ''}.`, link: adminUrl(ctx, '/access') }),
   'invite-accepted': (d, ctx) => ({ title: 'Invitation Accepted', body: `${clip(d.name, 40) || 'A new member'} set up their account.`, link: adminUrl(ctx, d.uid ? `/users` : '/users') }),
@@ -358,7 +360,7 @@ export async function memberAdminEvent(ctx, caller, { type, id }) {
   return adminEvent(ctx, type, rec.id, { name: rec.authorName, title: rec.title });
 }
 
-/** Cron: trusted events queued by the Netlify functions (access approvals, redemptions, cancellations). */
+/** Cron: trusted events queued by server/ (notifyQueue.js) (access approvals, redemptions, cancellations). */
 export async function drainQueue(ctx) {
   const fs = firestore(ctx);
   const items = await fs.query('notificationQueue', { orderBy: [['createdAt', 'asc']], limit: 5 });

@@ -8,20 +8,24 @@ import { FieldPath, FieldValue } from 'firebase-admin/firestore';
 import { getAuth } from 'firebase-admin/auth';
 import { EVERYTHING } from '../../src/features/admin/dataSets.js';
 
-const CHUNK = 200;
-const RECURSIVE_CHUNK = 40;
+// How much one step handles at once. Cloudflare allows 50 outbound requests per run, so the
+// Worker sets these low (wrangler.toml) and the page calls again until everything is gone.
+const size = (name, fallback) => Number(process.env[name]) || fallback;
+const CHUNK = () => size('DATA_CHUNK', 200);
+const RECURSIVE_CHUNK = () => size('DATA_RECURSIVE_CHUNK', 40);
+const MEMBER_CHUNK = () => size('DATA_MEMBER_CHUNK', 25);
 const ADMIN_ROLES = ['admin', 'superadmin'];
 
 /**
  * ctx: { db, deadline, callerId, files: { main(key), recording(key) } | null,
  *        counts: { docs, files, failedFiles, kept } }
  */
-const outOfTime = (ctx) => Date.now() > ctx.deadline;
+const outOfTime = (ctx) => Date.now() > ctx.deadline || (ctx.used?.() || 0) >= size('DATA_REQUEST_BUDGET', Infinity);
 
 async function removeRefs(ctx, refs, recursive = false) {
   if (!refs.length) return;
   if (recursive) {
-    for (let i = 0; i < refs.length; i += RECURSIVE_CHUNK) await Promise.all(refs.slice(i, i + RECURSIVE_CHUNK).map(r => ctx.db.recursiveDelete(r)));
+    for (let i = 0; i < refs.length; i += RECURSIVE_CHUNK()) await Promise.all(refs.slice(i, i + RECURSIVE_CHUNK()).map(r => ctx.db.recursiveDelete(r)));
   } else {
     const w = ctx.db.bulkWriter();
     w.onWriteError(e => e.failedAttempts < 3);
@@ -50,7 +54,8 @@ async function wipe(ctx, query, { recursive = false, prepare } = {}) {
   let after = null;
   for (;;) {
     if (outOfTime(ctx)) return false;
-    let q = query.orderBy(FieldPath.documentId()).limit(recursive ? RECURSIVE_CHUNK : CHUNK);
+    const limit = recursive ? RECURSIVE_CHUNK() : CHUNK();
+    let q = query.orderBy(FieldPath.documentId()).limit(limit);
     if (after) q = q.startAfter(after);
     const snap = await q.get();
     if (snap.empty) return true;
@@ -58,10 +63,24 @@ async function wipe(ctx, query, { recursive = false, prepare } = {}) {
     ctx.counts.kept += keep.size;
     await removeRefs(ctx, snap.docs.filter(d => !keep.has(d.id)).map(d => d.ref), recursive);
     if (keep.size) after = snap.docs[snap.docs.length - 1];
-    if (snap.size < (recursive ? RECURSIVE_CHUNK : CHUNK)) return true;
+    if (snap.size < limit) return true;
   }
 }
 const col = (ctx, name) => ctx.db.collection(name);
+
+/**
+ * Walks every member's notification inbox (or conversation) once per run of the page's calls:
+ * ctx.cursor remembers how far it got, so a later call doesn't start over.
+ */
+async function eachRef(ctx, key, refs, fn) {
+  const after = ctx.cursor?.[key] || '';
+  for (const ref of [...refs].sort((a, b) => (a.id < b.id ? -1 : 1))) {
+    if (ref.id <= after) continue;
+    if (outOfTime(ctx) || (await fn(ref)) === false) return false;
+    if (ctx.cursor) ctx.cursor[key] = ref.id;
+  }
+  return true;
+}
 const wipeAll = (...names) => names.map(n => (ctx) => wipe(ctx, col(ctx, n)));
 
 // A step returns true when it's finished.
@@ -70,9 +89,9 @@ const STEPS = {
     async (ctx) => {
       // notifications/{uid} usually has no document of its own, only items/ under it.
       const refs = await col(ctx, 'notifications').listDocuments();
-      for (let i = 0; i < refs.length; i += RECURSIVE_CHUNK) {
+      for (let i = 0; i < refs.length; i += RECURSIVE_CHUNK()) {
         if (outOfTime(ctx)) return false;
-        const part = refs.slice(i, i + RECURSIVE_CHUNK);
+        const part = refs.slice(i, i + RECURSIVE_CHUNK());
         const n = (await Promise.all(part.map(r => r.collection('items').count().get()))).reduce((s, c) => s + c.data().count, 0);
         await Promise.all(part.map(r => ctx.db.recursiveDelete(r)));
         ctx.counts.docs += n;
@@ -81,12 +100,8 @@ const STEPS = {
     },
   ],
   'chat-notifications': [
-    async (ctx) => {
-      for (const ref of await col(ctx, 'notifications').listDocuments()) {
-        if (!(await wipe(ctx, ref.collection('items').where('category', 'in', ['mention', 'thread', 'chat'])))) return false;
-      }
-      return true;
-    },
+    async (ctx) => eachRef(ctx, 'chatNotices', await col(ctx, 'notifications').listDocuments(),
+      (ref) => wipe(ctx, ref.collection('items').where('category', 'in', ['mention', 'thread', 'chat']))),
     (ctx) => wipe(ctx, col(ctx, 'notificationEvents').where('type', 'in', ['chat-message', 'chat-mention', 'thread-reply'])),
   ],
   'notification-history': [
@@ -128,12 +143,8 @@ const STEPS = {
       }
       return true;
     },
-    async (ctx) => {
-      for (const ref of await col(ctx, 'notifications').listDocuments()) {
-        if (!(await wipe(ctx, ref.collection('items').where('category', '==', 'direct')))) return false;
-      }
-      return true;
-    },
+    async (ctx) => eachRef(ctx, 'directNotices', await col(ctx, 'notifications').listDocuments(),
+      (ref) => wipe(ctx, ref.collection('items').where('category', '==', 'direct'))),
     (ctx) => wipe(ctx, col(ctx, 'notificationEvents').where('type', '==', 'teacher-chat')),
   ],
   'chat-shared': [
@@ -148,7 +159,7 @@ const STEPS = {
     async (ctx) => {
       for (;;) {
         if (outOfTime(ctx)) return false;
-        const snap = await col(ctx, 'messages').where('pinned', '==', true).limit(CHUNK).get();
+        const snap = await col(ctx, 'messages').where('pinned', '==', true).limit(CHUNK()).get();
         if (snap.empty) return true;
         const w = ctx.db.bulkWriter();
         snap.docs.forEach(d => w.update(d.ref, { pinned: false, pinnedAt: FieldValue.delete(), pinnedBy: FieldValue.delete(), pinnedByName: FieldValue.delete() }));
@@ -163,9 +174,9 @@ const STEPS = {
     async (ctx) => {
       const users = (await col(ctx, 'users').get()).docs
         .filter(d => !ADMIN_ROLES.includes(d.get('role')) && d.id !== ctx.callerId);
-      for (let i = 0; i < users.length; i += 25) {
+      for (let i = 0; i < users.length; i += MEMBER_CHUNK()) {
         if (outOfTime(ctx)) return false;
-        const uids = users.slice(i, i + 25).map(d => d.id);
+        const uids = users.slice(i, i + MEMBER_CHUNK()).map(d => d.id);
         await getAuth().deleteUsers(uids);                      // missing accounts are simply skipped
         const devices = await col(ctx, 'notificationDevices').where('uid', 'in', uids).get();
         await removeRefs(ctx, devices.docs.map(d => d.ref));
@@ -234,9 +245,12 @@ const STEPS = {
 export async function runDataSet(ctx, id) {
   const ids = id === 'everything' ? EVERYTHING : [id];
   for (const one of ids) {
-    for (const step of STEPS[one] || []) {
+    for (const [index, step] of (STEPS[one] || []).entries()) {
+      const key = `${one}:${index}`;
+      if (ctx.finished?.includes(key)) continue;       // done by an earlier call of this run
       if (outOfTime(ctx)) return false;
       if (!(await step(ctx))) return false;
+      ctx.finished?.push(key);
     }
   }
   return true;

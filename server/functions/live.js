@@ -16,7 +16,7 @@ import { chargeClass, getSettings as getBillingSettings } from '../lib/billingCo
 //   • live managers get a publish token (they can broadcast)
 //   • approved members get a watch-only token, and only if the class's audience
 //     includes them (same rules as the Videos page) and its countdown is over.
-// The API secret stays in Netlify's environment and never reaches the browser.
+// The API secret stays on the server (a Cloudflare secret) and never reaches the browser.
 const VIEWER_TTL = '2h';
 const HOST_TTL = '8h';
 const MAX_WATCH_MS = 12 * 60 * 60 * 1000;
@@ -325,17 +325,17 @@ async function handleRequest(event) {
         try { const detail = await fn(); checks.push({ id, label, ok: detail?.ok !== false, detail: detail?.detail || '', ms: Date.now() - started, fix: detail?.fix || '' }); }
         catch (err) { checks.push({ id, label, ok: false, detail: String(err.message).slice(0, 160), ms: Date.now() - started, fix: '' }); }
       };
-      await check('env', 'LiveKit settings are present', async () => (configured() ? { detail: 'URL, API key and secret are set' } : { ok: false, detail: 'LIVEKIT_URL / LIVEKIT_API_KEY / LIVEKIT_API_SECRET missing', fix: 'Add them in Netlify → Environment variables, then redeploy.' }));
+      await check('env', 'LiveKit settings are present', async () => (configured() ? { detail: 'URL, API key and secret are set' } : { ok: false, detail: 'LIVEKIT_URL / LIVEKIT_API_KEY / LIVEKIT_API_SECRET missing', fix: 'Add them as secrets on the Cloudflare Worker (npx wrangler secret put).' }));
       await check('token', 'Access tokens can be created', async () => { const t = await mintToken({ identity: 'doctor', name: 'Doctor', ttl: '1m', grant: { canSubscribe: true } }); return { detail: `${t.length}-character token` }; });
-      await check('livekit', 'LiveKit service answers', async () => { const l = await listParticipants(); return l.ok ? { detail: `${l.latencyMs} ms` } : { ok: false, detail: l.error === 'bad-credentials' ? 'LiveKit rejected the API key/secret' : 'Could not reach LiveKit', fix: 'Check the three LiveKit variables in Netlify.' }; });
+      await check('livekit', 'LiveKit service answers', async () => { const l = await listParticipants(); return l.ok ? { detail: `${l.latencyMs} ms` } : { ok: false, detail: l.error === 'bad-credentials' ? 'LiveKit rejected the API key/secret' : 'Could not reach LiveKit', fix: 'Check the three LiveKit secrets on the Cloudflare Worker.' }; });
       await check('egress', 'Recording service answers', async () => { await egressClient().listEgress({ active: true }); return { detail: 'Recording service is reachable' }; });
-      await check('rec-config', 'Recording storage key is set', async () => (recordingConfig() ? { detail: 'Restricted Backblaze key configured' } : { ok: false, detail: 'LIVE_RECORDING_B2_KEY_ID / LIVE_RECORDING_B2_APP_KEY missing', fix: 'Create a Backblaze key limited to the recordings/ folder and add both values in Netlify.' }));
-      await check('storage', 'Backblaze storage answers', async () => { const s = await pingStorage(); return s.ok ? { detail: `${s.latencyMs} ms` } : { ok: false, detail: s.configured ? `Backblaze error: ${s.error}` : 'B2 settings missing', fix: 'Check the B2_* variables in Netlify.' }; });
+      await check('rec-config', 'Recording storage key is set', async () => (recordingConfig() ? { detail: 'Restricted Backblaze key configured' } : { ok: false, detail: 'LIVE_RECORDING_B2_KEY_ID / LIVE_RECORDING_B2_APP_KEY missing', fix: 'Create a Backblaze key limited to the recordings/ folder and add both as secrets on the Cloudflare Worker.' }));
+      await check('storage', 'Backblaze storage answers', async () => { const s = await pingStorage(); return s.ok ? { detail: `${s.latencyMs} ms` } : { ok: false, detail: s.configured ? `Backblaze error: ${s.error}` : 'B2 settings missing', fix: 'Check the B2_* secrets on the Cloudflare Worker.' }; });
       await check('firestore', 'Database answers', async () => { await db.doc('liveSettings/public').get(); return { detail: 'Read OK' }; });
       await check('scheduler', 'Background scheduler is running', async () => {
         const h = await db.doc('liveHealth/latest').get();
         const age = h.exists && ts(h.data().at) ? Date.now() - ts(h.data().at) : null;
-        return age != null && age < 3 * 60_000 ? { detail: `Last ran ${Math.round(age / 1000)} s ago` } : { ok: false, detail: age == null ? 'Has never run' : `Last ran ${Math.round(age / 60000)} min ago`, fix: 'The scheduler only runs on the deployed (production) Netlify site.' };
+        return age != null && age < 7 * 60_000 ? { detail: `Last ran ${Math.round(age / 1000)} s ago` } : { ok: false, detail: age == null ? 'Has never run' : `Last ran ${Math.round(age / 60000)} min ago`, fix: 'The scheduler runs on the deployed Cloudflare Worker, once its LiveKit and storage secrets are set.' };
       });
       return json(200, { ok: true, checks, passed: checks.filter(c => c.ok).length, total: checks.length });
     }

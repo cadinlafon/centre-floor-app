@@ -1,15 +1,11 @@
 import { auth } from './firebase';
+import { apiUrl } from './serverUrl';
 import { chatUploadError } from '../utils/chatFiles';
 
-function getMediaUrl() {
-  const fromEnv = import.meta.env.VITE_MEDIA_FUNCTION_URL;
-  return typeof fromEnv === 'string' && fromEnv.trim() ? fromEnv.trim() : '/.netlify/functions/media';
-}
-
-/** Calls the Netlify media function as the signed-in user. */
+/** Calls the server’s `media` endpoint as the signed-in user. */
 export async function callMedia(action, payload = {}) {
   const token = auth.currentUser ? await auth.currentUser.getIdToken() : '';
-  const response = await fetch(getMediaUrl(), {
+  const response = await fetch(apiUrl('media'), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
     body: JSON.stringify({ action, ...payload }),

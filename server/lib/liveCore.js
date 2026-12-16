@@ -126,7 +126,7 @@ export function recordingConfig() {
 
 export class RecordingNotConfigured extends Error {
   constructor() {
-    super('Recording isn’t set up yet. Add LIVE_RECORDING_B2_KEY_ID and LIVE_RECORDING_B2_APP_KEY (a Backblaze key limited to the recordings/ folder) in Netlify.');
+    super('Recording isn’t set up yet. Add LIVE_RECORDING_B2_KEY_ID and LIVE_RECORDING_B2_APP_KEY (a Backblaze key limited to the recordings/ folder) as secrets on the Cloudflare Worker.');
     this.code = 'recording-not-configured';
   }
 }

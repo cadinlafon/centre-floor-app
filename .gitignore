@@ -46,3 +46,6 @@ _backup
 
 # Files uploaded while running `npm run local`
 scripts/local/.data
+
+# Cloudflare local build and state
+.wrangler

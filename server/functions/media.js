@@ -12,10 +12,8 @@ import { isPublished } from '../../src/features/videos/shared.js';
 // Backblaze B2 is accessed through its S3-compatible API. The bucket is
 // PRIVATE: nothing is ever readable without a short-lived signed URL that this
 // function hands out after checking who is asking.
-const B2_KEY_ID = process.env.B2_KEY_ID || '';
-const B2_APPLICATION_KEY = process.env.B2_APPLICATION_KEY || '';
-const B2_BUCKET_NAME = process.env.B2_BUCKET_NAME || '';
-const B2_S3_ENDPOINT = process.env.B2_S3_ENDPOINT || '';
+// Read when first used, not at load time.
+const bucketName = () => process.env.B2_BUCKET_NAME || '';
 
 const UPLOAD_URL_TTL = 60 * 60;       // must be *started* within an hour
 const PLAYBACK_URL_TTL = 6 * 60 * 60; // players make many range requests while streaming
@@ -24,6 +22,7 @@ const CHAT_ROOMS = ['class-chat'];
 
 let s3Client = null;
 function getS3() {
+  const { B2_KEY_ID = '', B2_APPLICATION_KEY = '', B2_BUCKET_NAME = '', B2_S3_ENDPOINT = '' } = process.env;
   if (!B2_KEY_ID || !B2_APPLICATION_KEY || !B2_BUCKET_NAME || !B2_S3_ENDPOINT) return null;
   if (!s3Client) {
     const region = B2_S3_ENDPOINT.match(/s3\.([^.]+)\.backblazeb2\.com/)?.[1] || 'us-west-004';
@@ -53,7 +52,7 @@ function safeFileName(name) {
 async function signGet(s3, key) {
   return getSignedUrl(
     s3,
-    new GetObjectCommand({ Bucket: B2_BUCKET_NAME, Key: key }),
+    new GetObjectCommand({ Bucket: bucketName(), Key: key }),
     { expiresIn: PLAYBACK_URL_TTL },
   );
 }
@@ -101,7 +100,7 @@ async function handleRequest(event) {
       const key = `${kind.prefix}/${randomUUID()}/${safeFileName(body.fileName)}`;
       const url = await getSignedUrl(
         s3,
-        new PutObjectCommand({ Bucket: B2_BUCKET_NAME, Key: key, ContentType: contentType }),
+        new PutObjectCommand({ Bucket: bucketName(), Key: key, ContentType: contentType }),
         { expiresIn: UPLOAD_URL_TTL },
       );
       return json(200, { ok: true, url, key });
@@ -151,7 +150,7 @@ async function handleRequest(event) {
       const key = `${folder}/${caller.id}/${randomUUID()}/${safeFileName(body.fileName)}`;
       const url = await getSignedUrl(
         s3,
-        new PutObjectCommand({ Bucket: B2_BUCKET_NAME, Key: key, ContentType: contentType }),
+        new PutObjectCommand({ Bucket: bucketName(), Key: key, ContentType: contentType }),
         { expiresIn: UPLOAD_URL_TTL },
       );
       return json(200, { ok: true, url, key });
@@ -171,7 +170,7 @@ async function handleRequest(event) {
         urls[key] = await getSignedUrl(
           s3,
           new GetObjectCommand({
-            Bucket: B2_BUCKET_NAME,
+            Bucket: bucketName(),
             Key: key,
             ...(inline ? {} : { ResponseContentDisposition: `attachment; filename="${name}"` }),
             ...(playable ? { ResponseContentType: playable } : {}),
@@ -197,7 +196,7 @@ async function handleRequest(event) {
       await ref.update({ thumbnailKey: newKey });
       if (oldKey && oldKey !== newKey) {
         try {
-          await s3.send(new DeleteObjectCommand({ Bucket: B2_BUCKET_NAME, Key: oldKey }));
+          await s3.send(new DeleteObjectCommand({ Bucket: bucketName(), Key: oldKey }));
         } catch (err) {
           console.error('Failed to delete old thumbnail', oldKey, err);
         }
@@ -223,7 +222,7 @@ async function handleRequest(event) {
       }
       for (const key of [fromRecording ? null : data.mediaKey, data.thumbnailKey].filter(Boolean)) {
         try {
-          await s3.send(new DeleteObjectCommand({ Bucket: B2_BUCKET_NAME, Key: key }));
+          await s3.send(new DeleteObjectCommand({ Bucket: bucketName(), Key: key }));
         } catch (err) {
           console.error('Failed to delete B2 object', key, err);
           failed.push(key);

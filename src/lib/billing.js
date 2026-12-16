@@ -1,17 +1,13 @@
 import { useEffect, useMemo, useState } from 'react';
 import { collection, doc, onSnapshot } from 'firebase/firestore';
 import { auth, db } from './firebase';
+import { apiUrl } from './serverUrl';
 import { DEFAULT_SETTINGS, checkCard, normalizePlan, sortPlans, testOutcome } from '../features/billing/shared';
 
-function getBillingUrl() {
-  const fromEnv = import.meta.env.VITE_BILLING_FUNCTION_URL;
-  return typeof fromEnv === 'string' && fromEnv.trim() ? fromEnv.trim() : '/.netlify/functions/billing';
-}
-
-/** Calls the Netlify `billing` function (as the signed-in user, when there is one). */
+/** Calls the server’s `billing` endpoint (as the signed-in user, when there is one). */
 export async function callBilling(action, payload = {}) {
   const token = auth.currentUser ? await auth.currentUser.getIdToken() : '';
-  const response = await fetch(getBillingUrl(), {
+  const response = await fetch(apiUrl('billing'), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
     body: JSON.stringify({ action, ...payload }),

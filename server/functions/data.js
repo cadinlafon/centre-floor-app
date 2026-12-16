@@ -1,6 +1,7 @@
 import { FieldValue } from 'firebase-admin/firestore';
 import { getDb, getCallerUser, readJsonBody, json, respond } from '../lib/server.js';
 import { fileDeleters } from '../lib/dataStorage.js';
+import { requestsUsed } from '../lib/platform.js';
 import { COUNTS, runDataSet } from '../lib/dataCleanup.js';
 import { CONFIRM_ALL, CONFIRM_ONE, DATA_SET_IDS } from '../../src/features/admin/dataSets.js';
 import { isAdminProfile } from '../../src/utils/videoVisibility.js';
@@ -49,11 +50,14 @@ async function handleRequest(event) {
   const runId = /^[\w-]{8,64}$/.test(String(body.runId || '')) ? body.runId : null;
   if (!runId) return json(400, { ok: false, error: 'Missing run id.' });
 
-  const ctx = { db, deadline: started + BUDGET_MS, callerId: caller.id, files: fileDeleters(), counts: { docs: 0, files: 0, failedFiles: 0, kept: 0, users: 0 } };
+  const ctx = { db, deadline: started + BUDGET_MS, callerId: caller.id, files: fileDeleters(), counts: { docs: 0, files: 0, failedFiles: 0, kept: 0, users: 0 }, used: requestsUsed };
   const log = db.collection('dataDeletions').doc(runId);
-  const first = !(await log.get()).exists;
-  if (first) await log.set({ dataset, by: caller.id, byName: caller.name || '', startedAt: FieldValue.serverTimestamp(), done: false, docs: 0, files: 0, users: 0, failedFiles: 0, kept: 0 });
-  else if ((await log.get()).get('dataset') !== dataset) return json(400, { ok: false, error: 'That run was for something else.' });
+  const run = await log.get();
+  if (!run.exists) await log.set({ dataset, by: caller.id, byName: caller.name || '', startedAt: FieldValue.serverTimestamp(), done: false, docs: 0, files: 0, users: 0, failedFiles: 0, kept: 0 });
+  else if (run.get('dataset') !== dataset) return json(400, { ok: false, error: 'That run was for something else.' });
+  // Where the earlier calls of this run got to.
+  ctx.finished = [...(run.exists ? run.get('finished') || [] : [])];
+  ctx.cursor = { ...(run.exists ? run.get('cursor') || {} : {}) };
 
   const done = await runDataSet(ctx, dataset);
   const c = ctx.counts;
@@ -61,7 +65,7 @@ async function handleRequest(event) {
     docs: FieldValue.increment(c.docs), files: FieldValue.increment(c.files), users: FieldValue.increment(c.users),
     // Files that couldn't be removed are retried on every call, so only the last call's tally counts.
     ...(done ? { failedFiles: c.failedFiles, kept: c.kept } : {}),
-    done, updatedAt: FieldValue.serverTimestamp(), ...(done ? { finishedAt: FieldValue.serverTimestamp() } : {}),
+    done, finished: ctx.finished, cursor: ctx.cursor, updatedAt: FieldValue.serverTimestamp(), ...(done ? { finishedAt: FieldValue.serverTimestamp() } : {}),
   });
   return json(200, { ok: true, more: !done, ...c });
 }

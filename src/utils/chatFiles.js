@@ -1,5 +1,5 @@
 // Rules for files sent in class chat. Imported by both the browser and the
-// Netlify media function so the two can never disagree about what's allowed.
+// server’s media endpoint so the two can never disagree about what's allowed.
 
 export const MAX_CHAT_FILE_BYTES = 25 * 1024 * 1024;          // students
 export const MAX_CHAT_IMAGE_BYTES = 25 * 1024 * 1024;         // admins (only they send photos)

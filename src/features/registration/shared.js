@@ -1,5 +1,5 @@
 // Registration options and settings, shared by the Register page, Élan Admin → Registration
-// and the `access` Netlify function. Stored in registrationSettings/public (anyone can read it,
+// and the `access` server endpoint. Stored in registrationSettings/public (anyone can read it,
 // only admins write it). Pure functions only — no Firebase, no DOM.
 //
 // Every option still goes through the same steps: email code → admin approval → one-time

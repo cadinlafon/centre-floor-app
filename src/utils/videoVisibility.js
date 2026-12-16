@@ -1,4 +1,4 @@
-// Used by both the browser and the Netlify media function, so the "who can see
+// Used by both the browser and the server’s media endpoint, so the "who can see
 // this" rule is defined exactly once.
 //
 // `visibleTo` is a list of audience rules; a viewer sees the item if ANY rule

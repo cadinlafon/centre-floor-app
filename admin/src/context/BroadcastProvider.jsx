@@ -15,7 +15,7 @@ export function BroadcastProvider({ profile, session, children }) {
     ...(import.meta.env.VITE_TEST_MEDIA === '1' ? { media: testMedia } : {}),
     getToken: async (camera) => {
       const data = await callLive('broadcast-token', { camera });
-      if (!data.configured) throw new Error('Live streaming isn’t connected yet — add the LiveKit settings in Netlify.');
+      if (!data.configured) throw new Error('Live streaming isn’t connected yet — add the LiveKit secrets on the Cloudflare Worker.');
       return data;
     },
     onEvent: ({ type, message, level }, { session: s, profile: p } = {}) => {

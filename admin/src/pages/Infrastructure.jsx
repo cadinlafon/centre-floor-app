@@ -26,16 +26,16 @@ export default function Infrastructure() {
     try { setInfra(await callLive('admin-infra')); setError(''); } catch (err) { setError(err.message); } finally { setLoading(false); }
   }, []);
   useEffect(() => {
-    // First check on arrival, then every 15 seconds.
+    // First check on arrival, then every 30 seconds while the page is in view.
     // eslint-disable-next-line react-hooks/set-state-in-effect
     refresh();
-    const id = setInterval(refresh, 15000);
+    const id = setInterval(() => { if (!document.hidden) refresh(); }, 30000);
     return () => clearInterval(id);
   }, [refresh]);
 
   const lk = infra?.livekit; const sch = infra?.scheduler;
   const schedAge = sch?.at ? now - sch.at : null;
-  const schedOk = schedAge != null && schedAge < 3 * 60_000;
+  const schedOk = schedAge != null && schedAge < 7 * 60_000;   // it checks every 5 minutes when nobody is on air
 
   return (
     <Page>
@@ -43,7 +43,7 @@ export default function Infrastructure() {
         <Btn onClick={refresh} disabled={loading}>{loading ? 'Checking…' : '↻ Check now'}</Btn>
       </PageHead>
       {error && <Banner $tone="bad" role="alert">{error}</Banner>}
-      <Banner $tone="info">Élan Live runs on <strong>LiveKit Cloud</strong> (video), <strong>Backblaze</strong> (recordings), <strong>Firebase</strong> (database) and <strong>Netlify</strong> (the secure server functions). Hosted services handle their own servers, so figures like CPU, RAM and HLS playlists don’t exist for you to monitor — see “Not available” below.</Banner>
+      <Banner $tone="info">Élan Live runs on <strong>LiveKit Cloud</strong> (video), <strong>Backblaze</strong> (recordings), <strong>Firebase</strong> (database) and <strong>Cloudflare</strong> (the secure server). Hosted services handle their own servers, so figures like CPU, RAM and HLS playlists don’t exist for you to monitor — see “Not available” below.</Banner>
 
       {infra && (
         <Tiles>
@@ -86,7 +86,7 @@ export default function Infrastructure() {
               <Stat><span>Actions taken last run</span><span>{sch.actions}</span></Stat>
               <Small style={{ display: 'block', marginTop: '0.5rem' }}>Every minute the system ends classes at their end time, raises an alert if the broadcast disappears, starts automatic recordings and updates recording status. It only runs on the deployed site.</Small>
             </>
-          ) : <Empty>No health check has run yet. They start once the site with the scheduler is deployed.</Empty>}
+          ) : <Empty>No health check has run yet. They start once the server’s LiveKit and storage secrets are set.</Empty>}
         </Card>
       </Grid>
 

@@ -9,26 +9,29 @@ import {
 import { HOST_OFFLINE_GRACE_MS } from '../../src/features/live/shared/constants.js';
 
 const ENDING_SOON_MS = 5 * 60_000;
+const HEALTH_EVERY_MINUTES = 5;
 const HOST_STALE_MS = 30 * 60_000;       // nobody broadcasting for this long → end the class
 const MISSED_AFTER_MS = 6 * 60 * 60_000; // a scheduled class that never started
 
 const ms = (v) => (v?.toMillis ? v.toMillis() : v ?? null);
 
-export async function runSchedulerTick(db, now = Date.now()) {
+/** `lean` skips the LiveKit and storage checks on quiet minutes (nobody on air), to spare requests. */
+export async function runSchedulerTick(db, now = Date.now(), { lean = false } = {}) {
   const started = Date.now();
   const actions = [];
   const health = { livekit: { configured: configured() } };
+  const liveSnap = await db.collection('liveSessions').where('status', '==', 'live').get();
+  const checkHealth = !lean || !liveSnap.empty || Math.floor(now / 60_000) % HEALTH_EVERY_MINUTES === 0;
 
   // 1) Look at LiveKit once; every step below reuses it.
   let list = { ok: false, participants: [] };
-  if (configured()) {
+  if (configured() && checkHealth) {
     list = await listParticipants();
     health.livekit = { configured: true, reachable: list.ok, latencyMs: list.latencyMs, error: list.error || null, ...(list.ok ? { participants: summarize(list).viewers } : {}) };
   }
   const status = list.ok ? summarize(list) : null;
 
   // 2) Classes that are on air.
-  const liveSnap = await db.collection('liveSessions').where('status', '==', 'live').get();
   for (const d of liveSnap.docs) {
     const session = { id: d.id, ...d.data() };
     const endsAt = ms(session.endsAt);
@@ -92,6 +95,7 @@ export async function runSchedulerTick(db, now = Date.now()) {
   if (configured()) { try { recordingsUpdated = await syncRecordings(db); } catch (err) { console.error('syncRecordings:', err.message); } }
 
   // 5) Health snapshot for the Infrastructure page.
+  if (!checkHealth) return { actions, recordingsUpdated };
   let egress = { reachable: false };
   if (configured()) { try { egress = { reachable: true, active: (await egressClient().listEgress({ active: true })).length }; } catch { /* reported as unreachable */ } }
   health.egress = egress;

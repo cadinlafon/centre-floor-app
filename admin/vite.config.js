@@ -14,7 +14,6 @@ export default defineConfig({
   server: {
     port: 5191,
     fs: { allow: ['..'] },
-    proxy: { '/.netlify/functions': { target: 'http://127.0.0.1:8888', changeOrigin: true, secure: false } },
   },
   build: { outDir: 'dist', emptyOutDir: true, chunkSizeWarningLimit: 1500 },
 })

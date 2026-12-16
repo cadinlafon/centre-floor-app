@@ -8,7 +8,7 @@ import { Room, RoomEvent, ParticipantEvent, Track, VideoQuality } from 'livekit-
 import { HEARTBEAT_MS, isHostIdentity, isSecondaryCamera } from './shared/constants.js';
 import { avSyncSuspect, estimateLatencySeconds, FreezeDetector, viewerConnectionLevel } from './shared/health.js';
 
-const POLL_MS = 6000;
+const POLL_MS = 10_000;
 
 /** Bits per second between two WebRTC receiver-stat samples (livekit-client doesn't export its own helper). */
 function computeBitrate(now, prev) {

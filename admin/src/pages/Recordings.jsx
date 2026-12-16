@@ -50,7 +50,7 @@ export default function Recordings() {
       <PageHead title="Recordings" sub="Review each class recording, then publish it to the class library for members." />
       {server && server.recordingConfigured === false && (
         <Banner $tone="warn">
-          ⏺ Recording isn’t set up yet. In Backblaze create an application key limited to this bucket’s <code>recordings/</code> folder (write access only), then add <code>LIVE_RECORDING_B2_KEY_ID</code> and <code>LIVE_RECORDING_B2_APP_KEY</code> in Netlify and redeploy. The app’s main storage key is deliberately never given to the recording service.
+          ⏺ Recording isn’t set up yet. In Backblaze create an application key limited to this bucket’s <code>recordings/</code> folder (write access only), then add <code>LIVE_RECORDING_B2_KEY_ID</code> and <code>LIVE_RECORDING_B2_APP_KEY</code> as secrets on the Cloudflare Worker. The app’s main storage key is deliberately never given to the recording service.
         </Banner>
       )}
       {error && <ErrorText role="alert">{error}</ErrorText>}

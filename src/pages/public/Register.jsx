@@ -10,6 +10,8 @@ import { CLASS_CHOICES, isOpen, optionList, unavailableText } from '../../featur
 import { sendVerificationCode, sixDigitCode } from '../../lib/email';
 import { isEmail, planSummary } from '../../features/billing/shared';
 import { Alert, Field, PrimaryBtn } from '../../components/billingStyles';
+import DailyLimitPopup from '../../components/DailyLimitPopup';
+import { registrationPaused } from '../../lib/dailyLimit';
 
 // Register → (1) an option → (2) class, name, email → (3) email code → request sent.
 // The options (free, studio, online, and any an admin adds) and whether each is open, grayed
@@ -58,6 +60,7 @@ export default function Register() {
   const [cooldown, setCooldown] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [atLimit, setAtLimit] = useState(false);
   const timer = useRef(null);
   const planId = params.get('plan');
   const plan = plans.find(p => p.id === planId);
@@ -83,6 +86,7 @@ export default function Register() {
     if (!form.name.trim()) return setError('Please enter your name.');
     if (!isEmail(form.email)) return setError('Please enter a valid email address.');
     setBusy(true);
+    if (await registrationPaused()) { setBusy(false); return setAtLimit(true); }
     try {
       const c = sixDigitCode();
       await sendVerificationCode(form.name.trim(), form.email.trim(), c);
@@ -102,6 +106,7 @@ export default function Register() {
     if (isPast(code.expires)) return setError('That code has expired — send a new one.');
     if (code.typed.trim() !== code.sent) return setError('That code doesn’t match. Check your email and try again.');
     setBusy(true);
+    if (await registrationPaused()) { setBusy(false); return setAtLimit(true); }
     try {
       await setDoc(doc(collection(db, 'accessRequests')), {
         name: form.name.trim().slice(0, 80), email: form.email.trim().toLowerCase().slice(0, 200), status: 'pending',
@@ -143,6 +148,7 @@ export default function Register() {
 
   return (
     <PublicLayout>
+      {atLimit && <DailyLimitPopup onClose={() => setAtLimit(false)} />}
       <Wrap>
         <h1>{reg.title.trim() || 'Register'}</h1>
         <p className="lead">{shown === 1 ? reg.intro : shown === 4 ? '' : 'Request access to the Élan app.'}</p>

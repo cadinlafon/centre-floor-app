@@ -48,7 +48,7 @@ The member app lives at **app.elanfitnessmethod.com** (also centerfloorfitness.w
 2. **Cloudflare Worker**
    ```bash
    cd workers/notifications
-   npx wrangler secret put FIREBASE_SERVICE_ACCOUNT    # paste the service-account JSON (same one Netlify uses)
+   npx wrangler secret put FIREBASE_SERVICE_ACCOUNT    # paste the service-account JSON (the Firebase key file’s contents)
    npx wrangler deploy                                  # prints https://elan-notifications.<subdomain>.workers.dev
    ```
    The service account needs **Cloud Datastore User** and **Firebase Cloud Messaging API Admin**
@@ -57,7 +57,6 @@ The member app lives at **app.elanfitnessmethod.com** (also centerfloorfitness.w
    ```bash
    npx firebase deploy --only firestore:rules,firestore:indexes
    npm run build && npm run build:admin && npx firebase deploy --only hosting:main,hosting:admin
-   npx netlify deploy --prod --build --site df22c907-4609-4b5b-b6a1-697a37aa2068   # access/live queue events
    ```
 4. On your phone: open Élan from the Home Screen → profile → Notifications → Settings → **Turn on notifications** → **Send a test**.
 

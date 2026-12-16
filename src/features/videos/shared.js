@@ -1,4 +1,4 @@
-// Video rules shared by the app, the Netlify functions, the notifications Worker and tests.
+// Video rules shared by the app, the server, the notifications Worker and tests.
 
 export const LEVELS = ['Beginner', 'Intermediate', 'Advanced', 'All levels'];
 

@@ -1,14 +1,14 @@
 # Élan
 
 Backend: Firebase (Firestore + Auth + Storage + Hosting), Backblaze B2 for
-videos and chat files, and Netlify Functions for the calendar feed and signed
-media links. There are no push notifications — alerts are in-app only.
+videos and chat files, and a Cloudflare Worker (`workers/notifications` + `server/`) for
+everything that needs a server: joining, billing, file links, live classes, the calendar and push notifications.
 Supabase is fully decommissioned — nothing in this app talks to it
 (the old schema/migrations are kept for reference under `_backup/supabase-era/`).
 
 ## Live classes
 
-There are two sites, sharing the same Firestore and Netlify functions:
+There are two sites, sharing the same Firestore and server:
 
 | Part | Where | Who |
 | --- | --- | --- |
@@ -19,14 +19,14 @@ The App pages are the files in `src/pages/admin/`, imported into `admin/` throug
 path in the member app redirects to the same page on Élan Admin (`components/AdminRedirect.jsx`, `lib/adminSite.js`), and
 the old <https://live-centrefloor.web.app> redirects to `admin-elanfitness.web.app/live`.
 
-**Recordings.** Classes record automatically while live (`recordingMode: 'auto'`, started by the `live-scheduler`
-function once video is flowing). When the class ends the recording appears in **Live → Recordings**. From there, or from
+**Recordings.** Classes record automatically while live (`recordingMode: 'auto'`, started by the once-a-minute job
+once video is flowing). When the class ends the recording appears in **Live → Recordings**. From there, or from
 **Videos → Add video → Live Studio recording** (no upload), it's added to the member library; the file stays owned by the
 recording, so deleting the library video sends it back to Recordings. **Merge** joins 2–10 recordings in the order you set;
 nothing is re-encoded — the merged recording lists its parts, and `components/PartsPlayer.jsx` plays them back to back with a
 "Merging…" screen between parts (watch stats treat it as one video).
 
-Video travels over LiveKit Cloud (WebRTC). The `live` Netlify function decides who may broadcast or watch,
+Video travels over LiveKit Cloud (WebRTC). The server’s `live` endpoint decides who may broadcast or watch,
 and Firestore rules decide who may read/write inside a class (only people the server recorded as joined).
 
 Shared logic (limits, health scoring, moderation filter, summaries) lives in `src/features/live/shared/` and is imported by both apps.
@@ -40,9 +40,9 @@ npm run test:live-all   # shared logic + Firestore rules (emulator) + backend ha
 ```
 
 ### Environment
-Server-side (Netlify): `LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`, and for recordings
+Server-side (Cloudflare Worker secrets): `LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`, and for recordings
 `LIVE_RECORDING_B2_KEY_ID` / `LIVE_RECORDING_B2_APP_KEY` (a Backblaze key restricted to the `recordings/` folder — never the main key).
-Browser: `VITE_LIVE_FUNCTION_URL` (both apps), `VITE_BILLING_FUNCTION_URL`, `VITE_ACCESS_FUNCTION_URL`, `VITE_MEMBER_SITE_URL` (Élan Admin "Member app" link),
+Browser: `VITE_SERVER_URL` (only to use a different server), `VITE_MEMBER_SITE_URL` (Élan Admin "Member app" link),
 `VITE_ADMIN_URL` (where the member app's admin links go; defaults to `https://admin-elanfitness.web.app`).
 
 ### Local end-to-end testing (no camera needed)
@@ -50,21 +50,20 @@ Browser: `VITE_LIVE_FUNCTION_URL` (both apps), `VITE_BILLING_FUNCTION_URL`, `VIT
 `VITE_TEST_MEDIA=1` makes Élan Admin broadcast a synthetic camera and tone. Neither flag exists in production builds.
 
 ### What can't be done over WebRTC
-Chromecast / AirPlay hand-off (the Cast button explains screen mirroring instead), push notifications (this app is in-app only),
-and server-side HLS/CPU/RAM gauges (LiveKit Cloud runs the media servers — the Infrastructure page shows what LiveKit exposes).
+Chromecast / AirPlay hand-off (the Cast button explains screen mirroring instead), and server-side HLS/CPU/RAM gauges (LiveKit Cloud runs the media servers — the Infrastructure page shows what LiveKit exposes).
 
 ## Registration, access & billing
 
 Signed-out visitors land on `/` (what the app is, pricing, Register / Log in / Contact).
 
-**Joining** (`netlify/functions/access.js`): Register → *Studio* (pick a class) or *Online only* → name + email →
+**Joining** (`server/functions/access.js`): Register → *Studio* (pick a class) or *Online only* → name + email →
 6-digit email code (EmailJS) → an `accessRequests` doc. An admin approves it in **Admin → Access Approval**; the server
 creates a one-time link (`/join/<token>`: 256-bit token, stored only as a SHA-256 hash in `signupInvites`, tied to that
 email, single use, 72 h) and the admin's browser emails it with the EmailJS invite template. On the Join page the person
 sets a password — online members also pick a plan and pay — and the server creates the account. Browsers can never create
 an approved profile themselves (Firestore rules), and the older `/set-password/<token>` invites still work.
 
-**Billing** (`netlify/functions/billing.js`): online members are paid **by the session** — prices are set in
+**Billing** (`server/functions/billing.js`): online members are paid **by the session** — prices are set in
 **Admin → Billing → Plans**; each live class an online member joins uses one session (`billingCore.js#chargeClass`).
 Members see `/billing` and `/subscription`. **Payments are simulated (test mode)** until Stripe is connected: the
 browser validates the card and sends only a fake token (brand + last 4); `charge()` in `billingCore.js` is where Stripe
@@ -111,28 +110,31 @@ run `localStorage.setItem('viewport-lock:force', '1')` and reload (dev builds on
 
 ## Deployment
 
-### Deploy frontend and functions
-Run:
-
 ```bash
-netlify deploy --prod
-```
-
-### Deploy Firestore/Storage security rules
-Rules live in `firestore.rules`/`storage.rules` at the repo root. Deploy with:
-
-```bash
-firebase deploy --only firestore:rules,storage:rules
+npm run deploy:rules    # Firestore rules and indexes
+npm run deploy:notify   # the server (Cloudflare Worker): API, once-a-minute job, notifications
+npm run deploy:main     # member app
+npm run deploy:admin    # Élan Admin
 ```
 
 Storage must be enabled once for the project via Firebase Console → Build →
 Storage → Get Started before `storage:rules` can deploy or profile-photo
 upload will work.
 
+### The server
+`workers/notifications` serves `https://api.elanfitnessmethod.com` (and its `workers.dev` address). The code for
+`/api/<name>` is in `server/`; `workers/notifications/src/compat/` stands in for the Node-only libraries, and the
+`server` tests run against both (`npm run test:worker-backend`).
+
+**Daily limit.** Cloudflare's free plan allows 100,000 requests a day (resetting at midnight UTC, 5 pm in Arizona).
+Admins get a push at 80,000, new registrations pause at 92,000 with a "daily limit" popup, and if it is used up
+entirely the server stops until the reset.
+
 ### Required environment variables
-Set these in Netlify's environment (server-side only — never prefix with `VITE_`):
-- `FIREBASE_SERVICE_ACCOUNT_JSON` — the full contents of a Firebase service-account key JSON (Console → Project Settings → Service Accounts → Generate new private key), as a single-line string. Grants full database access — never commit the key file, never put it in the client bundle.
-- `B2_KEY_ID`, `B2_APPLICATION_KEY`, `B2_BUCKET_NAME`, `B2_S3_ENDPOINT` — Backblaze B2 (videos and class-chat files, via `netlify/functions/media.js`)
+Server secrets (`cd workers/notifications && npx wrangler secret put NAME` — never prefix with `VITE_`):
+- `FIREBASE_SERVICE_ACCOUNT` — the full service-account key JSON (Console → Project Settings → Service Accounts). Grants full database access — never commit the key file, never put it in the client bundle.
+- `B2_KEY_ID`, `B2_APPLICATION_KEY`, `B2_BUCKET_NAME`, `B2_S3_ENDPOINT` — Backblaze B2 (videos and class-chat files)
+- `LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`, `LIVE_RECORDING_B2_KEY_ID`, `LIVE_RECORDING_B2_APP_KEY`
 
 Set these in the frontend env file (`.env`, safe to expose client-side — Firebase web config values are not secrets):
 - `VITE_FIREBASE_API_KEY`

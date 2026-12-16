@@ -16,11 +16,13 @@ const people = {
 };
 const files = { deleted: [], failing: new Set() };
 const fakeDelete = async (key) => { if (files.failing.has(key)) throw new Error('nope'); files.deleted.push(key); };
-const real = await import(`${ROOT}/netlify/lib/server.js`);
-mock.module(`${ROOT}/netlify/lib/server.js`, { namedExports: { ...real, getDb: () => db, getCallerUser: async (_d, ev) => people[ev.headers.get('x-test-user')] || null } });
-mock.module(`${ROOT}/netlify/lib/dataStorage.js`, { namedExports: { fileDeleters: () => ({ main: fakeDelete, recording: fakeDelete }) } });
-const { default: handler } = await import(`${ROOT}/netlify/functions/data.js`);
-const { runDataSet } = await import(`${ROOT}/netlify/lib/dataCleanup.js`);
+// The database the server code is given: the Admin SDK, or the Worker's stand-in (see worker-backend-loader.mjs).
+const serverDb = process.env.WORKER_BACKEND ? (await import(`${ROOT}/workers/notifications/src/compat/firestore.js`)).getFirestore() : db;
+const real = await import(`${ROOT}/server/lib/server.js`);
+mock.module(`${ROOT}/server/lib/server.js`, { namedExports: { ...real, getDb: () => serverDb, getCallerUser: async (_d, ev) => people[ev.headers.get('x-test-user')] || null } });
+mock.module(`${ROOT}/server/lib/dataStorage.js`, { namedExports: { fileDeleters: () => ({ main: fakeDelete, recording: fakeDelete }) } });
+const { default: handler } = await import(`${ROOT}/server/functions/data.js`);
+const { runDataSet } = await import(`${ROOT}/server/lib/dataCleanup.js`);
 
 let run = 0;
 const call = async (user, body) => {
@@ -178,7 +180,7 @@ test('delete everything: settings and admins stay', async () => {
 
 test('out of time → stops part-way, and the next run carries on', async () => {
   const counts = { docs: 0, files: 0, failedFiles: 0, kept: 0 };
-  const ctx = { db, deadline: Date.now() - 1, callerId: 'boss', files: { main: fakeDelete }, counts };
+  const ctx = { db: serverDb, deadline: Date.now() - 1, callerId: 'boss', files: { main: fakeDelete }, counts };
   assert.equal(await runDataSet(ctx, 'chat-messages'), false);
   assert.equal(await size('messages'), 3);
   ctx.deadline = Date.now() + 10_000;

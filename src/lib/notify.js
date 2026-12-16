@@ -4,7 +4,7 @@ import { auth } from './firebase';
 // the signed-in person's Firebase ID token; the Worker decides everything else server-side.
 // If VITE_NOTIFY_URL isn't set (e.g. before the Worker is deployed), calls are skipped quietly.
 export const NOTIFY_URL = (import.meta.env.VITE_NOTIFY_URL || '').replace(/\/$/, '');
-// Same Worker through the Netlify domain (netlify.toml /notify-api/*), for networks that block *.workers.dev.
+// The same Worker at its other address, in case a network blocks one of them.
 const FALLBACK_URL = (import.meta.env.VITE_NOTIFY_FALLBACK_URL || '').replace(/\/$/, '');
 export const notifyConfigured = () => Boolean(NOTIFY_URL);
 

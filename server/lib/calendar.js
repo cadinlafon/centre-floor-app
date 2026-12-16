@@ -1,10 +1,10 @@
-// rrule ships CommonJS; Node's ESM loader can't take named imports from it.
-import rrulePkg from 'rrule';
+// rrule ships CommonJS (Node only offers it as the default export) and ESM (bundlers only
+// offer named exports), so take whichever is there.
+import * as rrulePkg from 'rrule';
 
-const { RRule } = rrulePkg;
+const { RRule } = rrulePkg['default'] || rrulePkg;
 
-// Shared by the `calendar` function (next class for the app) and the
-// `class-reminders` scheduled function, so both read the feed the same way.
+// Read by the `calendar` endpoint (next classes for the app).
 
 export const CALENDAR_ID = process.env.GOOGLE_CALENDAR_ID
   || '9595cc2ed11dbee0d290750537c7cf020f4bbce20c0fdcec66d74aaa18868313@group.calendar.google.com';
@@ -41,16 +41,25 @@ function parseProperty(line) {
   return { name: name.toUpperCase(), params, value: line.slice(colon + 1) };
 }
 
+// Building a formatter is slow enough to matter across a whole calendar, so keep one per zone.
+const formatters = new Map();
+function formatterFor(timeZone) {
+  if (!formatters.has(timeZone)) {
+    formatters.set(timeZone, new Intl.DateTimeFormat('en-US', {
+      timeZone, hourCycle: 'h23',
+      year: 'numeric', month: '2-digit', day: '2-digit',
+      hour: '2-digit', minute: '2-digit', second: '2-digit',
+    }));
+  }
+  return formatters.get(timeZone);
+}
+
 /** Wall-clock time in an IANA zone -> the real UTC instant. */
 function zonedToUtc(y, mo, d, h, mi, s, timeZone) {
   const guess = Date.UTC(y, mo - 1, d, h, mi, s);
   const offsetAt = (ms) => {
     const parts = Object.fromEntries(
-      new Intl.DateTimeFormat('en-US', {
-        timeZone, hourCycle: 'h23',
-        year: 'numeric', month: '2-digit', day: '2-digit',
-        hour: '2-digit', minute: '2-digit', second: '2-digit',
-      }).formatToParts(new Date(ms)).map(p => [p.type, p.value]),
+      formatterFor(timeZone).formatToParts(new Date(ms)).map(p => [p.type, p.value]),
     );
     const asUtc = Date.UTC(+parts.year, +parts.month - 1, +parts.day, +parts.hour, +parts.minute, +parts.second);
     return asUtc - ms;

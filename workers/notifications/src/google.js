@@ -5,7 +5,7 @@ import { cache } from './cache.js';
 //  • accessToken   — a service-account OAuth token for Firestore + FCM, cached until near expiry
 
 const JWKS_URL = 'https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com';
-const SCOPES = 'https://www.googleapis.com/auth/datastore https://www.googleapis.com/auth/firebase.messaging';
+const SCOPES = 'https://www.googleapis.com/auth/datastore https://www.googleapis.com/auth/firebase.messaging https://www.googleapis.com/auth/identitytoolkit';
 
 const enc = new TextEncoder();
 const b64url = (bytes) => btoa(String.fromCharCode(...new Uint8Array(bytes))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
@@ -82,7 +82,7 @@ export async function accessToken(ctx) {
   if (ctx.env.FIRESTORE_EMULATOR_HOST && !ctx.env.FIREBASE_SERVICE_ACCOUNT) return 'owner';
   if (cached.token && Date.now() < cached.until) return cached.token;
   // Another instance may have signed one recently (saves an RSA signature on cold starts).
-  const shared = await cache(ctx).get('oauth:v1');
+  const shared = await cache(ctx).get('oauth:v2');
   if (shared?.token && Date.now() < shared.until) { cached = shared; return shared.token; }
   const sa = serviceAccount(ctx.env);
   const now = Math.floor(Date.now() / 1000);
@@ -96,7 +96,7 @@ export async function accessToken(ctx) {
   if (!res.ok) throw new Error(`Google OAuth failed (${res.status})`);
   const { access_token: token, expires_in: ttl } = await res.json();
   cached = { token, until: Date.now() + (Number(ttl || 3600) - 300) * 1000 };
-  await cache(ctx).put('oauth:v1', cached, (cached.until - Date.now()) / 1000);
+  await cache(ctx).put('oauth:v2', cached, (cached.until - Date.now()) / 1000);
   return token;
 }
 

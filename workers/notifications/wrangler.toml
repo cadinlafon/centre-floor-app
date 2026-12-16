@@ -1,12 +1,17 @@
-# Élan notifications Worker — push (FCM HTTP v1) + in-app notifications, backed by Firestore.
+# Élan's server: notifications (push + in-app) and the app's API (/api/…), backed by Firestore.
 # Deploy:  cd workers/notifications && npx wrangler deploy
 # Secrets (never in this file):
-#   npx wrangler secret put FIREBASE_SERVICE_ACCOUNT    ← the service-account JSON (same one the Netlify functions use)
+#   FIREBASE_SERVICE_ACCOUNT (the service-account JSON), B2_KEY_ID, B2_APPLICATION_KEY,
+#   B2_BUCKET_NAME, B2_S3_ENDPOINT, LIVE_RECORDING_B2_KEY_ID, LIVE_RECORDING_B2_APP_KEY,
+#   LIVEKIT_URL, LIVEKIT_API_KEY, LIVEKIT_API_SECRET
+#   Set one with: npx wrangler secret put NAME
 name = "elan-notifications"
-main = "src/index.js"
+main = "src/worker.js"
 compatibility_date = "2026-11-01"
+compatibility_flags = ["nodejs_compat"]
 workers_dev = true
 preview_urls = false
+routes = [{ pattern = "api.elanfitnessmethod.com", custom_domain = true }]
 
 [vars]
 FIREBASE_PROJECT_ID = "centerfloorfitness"
@@ -16,11 +21,24 @@ ADMIN_URL = "https://admin-elanfitness.web.app"
 STUDIO_TIME_ZONE = "America/Phoenix"
 # Free plan: 50 outbound requests per run (each push is one). On Workers Paid, raise to 900.
 SUBREQUEST_LIMIT = "50"
+# Bulk delete (Élan Admin → Data) works in small pieces to stay under that; the page keeps calling.
+DATA_REQUEST_BUDGET = "15"
+DATA_CHUNK = "8"
+DATA_RECURSIVE_CHUNK = "8"
+DATA_MEMBER_CHUNK = "4"
 
 # Short-lived shared cache (member list, Google access token) — see src/cache.js.
 [[kv_namespaces]]
 binding = "NOTIFY_CACHE"
 id = "c9e8356278d44c618fb15487123efaad"
+
+# The Node-only libraries server/ uses are swapped for small versions that run on Cloudflare.
+[alias]
+"firebase-admin/app" = "./src/compat/app.js"
+"firebase-admin/firestore" = "./src/compat/firestore.js"
+"firebase-admin/auth" = "./src/compat/auth.js"
+"@aws-sdk/client-s3" = "./src/compat/s3.js"
+"@aws-sdk/s3-request-presigner" = "./src/compat/presigner.js"
 
 [triggers]
 crons = ["* * * * *"]

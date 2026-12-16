@@ -42,7 +42,7 @@ export default function Settings() {
           <Stat><span>Connection details</span><span>Held on the server only</span></Stat>
           <Stat><span>Streaming set up</span><span>{server?.configured === false ? <Pill $tone="warn">Not yet</Pill> : <Pill $tone="good">Yes</Pill>}</span></Stat>
           <Stat><span>Recording set up</span><span>{server?.recordingConfigured ? <Pill $tone="good">Yes</Pill> : <Pill $tone="warn">Not yet</Pill>}</span></Stat>
-          <Small style={{ display: 'block', marginTop: '0.5rem' }}>Stream addresses and keys are never shown here or sent to browsers. They live in Netlify’s environment (LIVEKIT_URL, LIVEKIT_API_KEY, LIVEKIT_API_SECRET, LIVE_RECORDING_B2_*).</Small>
+          <Small style={{ display: 'block', marginTop: '0.5rem' }}>Stream addresses and keys are never shown here or sent to browsers. They are secrets on the Cloudflare server (LIVEKIT_URL, LIVEKIT_API_KEY, LIVEKIT_API_SECRET, LIVE_RECORDING_B2_*).</Small>
         </Card>
 
         <Card title="Quality and defaults">

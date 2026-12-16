@@ -1,4 +1,4 @@
-// Shared by the member app, the Live Control Center (live/) and the Netlify functions.
+// Shared by the member app, the Live Control Center (live/) and the server.
 
 export const LIVE_ROOM = 'elan-live';
 

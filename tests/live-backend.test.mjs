@@ -24,11 +24,13 @@ const people = {
   olive: { id: 'olive', name: 'Olive Online', status: 'approved', role: 'student', class: 'online' },
   fay: { id: 'fay', name: 'Fay Free', status: 'approved', role: 'student', class: 'online', membership: 'free' },
 };
-const real = await import(`${ROOT}/netlify/lib/server.js`);
-mock.module(`${ROOT}/netlify/lib/server.js`, { namedExports: { ...real, getDb: () => db, getCallerUser: async (_d, ev) => people[ev.headers.get('x-test-user')] || null } });
-const core = await import(`${ROOT}/netlify/lib/liveCore.js`);
-const { default: handler } = await import(`${ROOT}/netlify/functions/live.js`);
-const { runSchedulerTick } = await import(`${ROOT}/netlify/lib/liveScheduler.js`);
+// The database the server code is given: the Admin SDK, or the Worker's stand-in (see worker-backend-loader.mjs).
+const serverDb = process.env.WORKER_BACKEND ? (await import(`${ROOT}/workers/notifications/src/compat/firestore.js`)).getFirestore() : db;
+const real = await import(`${ROOT}/server/lib/server.js`);
+mock.module(`${ROOT}/server/lib/server.js`, { namedExports: { ...real, getDb: () => serverDb, getCallerUser: async (_d, ev) => people[ev.headers.get('x-test-user')] || null } });
+const core = await import(`${ROOT}/server/lib/liveCore.js`);
+const { default: handler } = await import(`${ROOT}/server/functions/live.js`);
+const { runSchedulerTick } = await import(`${ROOT}/server/lib/liveScheduler.js`);
 
 // ── fakes ─────────────────────────────────────────────────────────────────
 const fake = { participants: [], deleted: 0, removed: [], egressStarted: [], egressStopped: [], egressInfo: {}, s3Sent: [] };
@@ -269,7 +271,7 @@ test('recording lifecycle: stop → processing → (scheduler) review with size 
   assert.equal((await get(`liveRecordings/${recordingId}`)).data().status, 'processing');
 
   fake.egressInfo.EG_1 = { egressId: 'EG_1', status: 3 /* EGRESS_COMPLETE */, fileResults: [{ size: 734_003_200n, duration: 3_600_000_000_000n }] };
-  await runSchedulerTick(db);
+  await runSchedulerTick(serverDb);
   const rec = (await get(`liveRecordings/${recordingId}`)).data();
   assert.equal(rec.status, 'review'); assert.equal(rec.sizeBytes, 734_003_200); assert.equal(rec.durationSec, 3600);
 
@@ -284,7 +286,7 @@ test('a failed recording is marked failed and logged as an error', async () => {
   await put('c1', { title: 'Barre', status: 'live', visibleTo: ['all'] });
   const { body: { recordingId } } = await call('coach', { action: 'recording-start', sessionId: 'c1' });
   fake.egressInfo.EG_1 = { egressId: 'EG_1', status: 4 /* EGRESS_FAILED */, error: 'upload failed' };
-  await runSchedulerTick(db);
+  await runSchedulerTick(serverDb);
   const rec = (await get(`liveRecordings/${recordingId}`)).data();
   assert.equal(rec.status, 'failed'); assert.equal(rec.error, 'upload failed');
   assert.ok((await db.collection('liveActivity').get()).docs.some(d => d.data().level === 'error' && d.data().type === 'recording-failed'));
@@ -361,8 +363,8 @@ test('admin-infra and admin-doctor report the stack honestly', async () => {
   const doc = await call('coach', { action: 'admin-doctor' });
   const byId = Object.fromEntries(doc.body.checks.map(c => [c.id, c]));
   assert.equal(byId.env.ok, true); assert.equal(byId.token.ok, true); assert.equal(byId.livekit.ok, true); assert.equal(byId.firestore.ok, true);
-  assert.equal(byId.scheduler.ok, false); assert.match(byId.scheduler.fix, /production/);   // never ran in this test
-  await runSchedulerTick(db);
+  assert.equal(byId.scheduler.ok, false); assert.match(byId.scheduler.fix, /Cloudflare/);   // never ran in this test
+  await runSchedulerTick(serverDb);
   const again = await call('coach', { action: 'admin-doctor' });
   assert.equal(again.body.checks.find(c => c.id === 'scheduler').ok, true);
   assert.equal((await call('ann', { action: 'admin-infra' })).status, 403);
@@ -377,7 +379,7 @@ test('ping (Stream Doctor): managers only, echoes the payload size', async () =>
 // ── the scheduler ───────────────────────────────────────────────────────────
 test('scheduler: auto-ends a class at its end time and writes a health snapshot', async () => {
   await put('c1', { title: 'Barre', status: 'live', visibleTo: ['all'], endsAt: inMs(-5000), startedAt: Timestamp.fromMillis(Date.now() - 3_600_000) });
-  const r = await runSchedulerTick(db);
+  const r = await runSchedulerTick(serverDb);
   assert.ok(r.actions.includes('ended:c1'));
   const d = (await get('liveSessions/c1')).data();
   assert.equal(d.status, 'ended'); assert.equal(d.endReason, 'scheduled-end'); assert.ok(d.summary);
@@ -388,28 +390,28 @@ test('scheduler: auto-ends a class at its end time and writes a health snapshot'
 test('scheduler: flags "ending soon" once', async () => {
   await put('c1', { title: 'Barre', status: 'live', visibleTo: ['all'], endsAt: inMs(3 * 60_000) });
   fake.participants = [host()];
-  assert.ok((await runSchedulerTick(db)).actions.includes('ending-soon:c1'));
+  assert.ok((await runSchedulerTick(serverDb)).actions.includes('ending-soon:c1'));
   assert.equal((await get('liveSessions/c1')).data().endingSoon, true);
-  assert.ok(!(await runSchedulerTick(db)).actions.includes('ending-soon:c1'));
+  assert.ok(!(await runSchedulerTick(serverDb)).actions.includes('ending-soon:c1'));
 });
 
 test('scheduler: host drops → alert after the grace period (once) → class ends after 30 min; host returning clears it', async () => {
   const t0 = Date.now();
   await put('c1', { title: 'Barre', status: 'live', visibleTo: ['all'] });
   fake.participants = [viewer('ann')];                                      // no host
-  assert.ok((await runSchedulerTick(db, t0)).actions.includes('host-offline-start:c1'));
-  assert.ok(!(await runSchedulerTick(db, t0 + 30_000)).actions.some(a => a.startsWith('host-offline-alert')));
-  assert.ok((await runSchedulerTick(db, t0 + 120_000)).actions.includes('host-offline-alert:c1'));
-  assert.ok(!(await runSchedulerTick(db, t0 + 180_000)).actions.some(a => a.startsWith('host-offline-alert')));   // only once
+  assert.ok((await runSchedulerTick(serverDb, t0)).actions.includes('host-offline-start:c1'));
+  assert.ok(!(await runSchedulerTick(serverDb, t0 + 30_000)).actions.some(a => a.startsWith('host-offline-alert')));
+  assert.ok((await runSchedulerTick(serverDb, t0 + 120_000)).actions.includes('host-offline-alert:c1'));
+  assert.ok(!(await runSchedulerTick(serverDb, t0 + 180_000)).actions.some(a => a.startsWith('host-offline-alert')));   // only once
   assert.ok((await db.collection('liveActivity').get()).docs.some(d => d.data().type === 'host-offline' && d.data().level === 'error'));
 
   fake.participants = [host()];                                              // host comes back
-  assert.ok((await runSchedulerTick(db, t0 + 240_000)).actions.includes('host-back:c1'));
+  assert.ok((await runSchedulerTick(serverDb, t0 + 240_000)).actions.includes('host-back:c1'));
   assert.equal((await get('liveSessions/c1')).data().hostOfflineSince, null);
 
   fake.participants = [];                                                    // gone again, for good
-  await runSchedulerTick(db, t0 + 300_000);
-  const r = await runSchedulerTick(db, t0 + 300_000 + 31 * 60_000);
+  await runSchedulerTick(serverDb, t0 + 300_000);
+  const r = await runSchedulerTick(serverDb, t0 + 300_000 + 31 * 60_000);
   assert.ok(r.actions.includes('ended-stale:c1'));
   assert.equal((await get('liveSessions/c1')).data().endReason, 'host-offline-timeout');
 });
@@ -417,7 +419,7 @@ test('scheduler: host drops → alert after the grace period (once) → class en
 test('scheduler: marks never-started scheduled classes as missed after 6 hours', async () => {
   await put('old', { title: 'Old', status: 'scheduled', visibleTo: ['all'], scheduledFor: Timestamp.fromMillis(Date.now() - 7 * 3_600_000) });
   await put('new', { title: 'New', status: 'scheduled', visibleTo: ['all'], scheduledFor: Timestamp.fromMillis(Date.now() - 1_000_000) });
-  await runSchedulerTick(db);
+  await runSchedulerTick(serverDb);
   assert.equal((await get('liveSessions/old')).data().missed, true);
   assert.equal((await get('liveSessions/new')).data().status, 'scheduled');
 });
@@ -426,7 +428,7 @@ test('scheduler: automatic recording starts once when video is flowing, and only
   await put('auto', { title: 'Auto', status: 'live', visibleTo: ['all'], recordingMode: 'auto' });
   await put('manual', { title: 'Manual', status: 'live', visibleTo: ['all'], recordingMode: 'manual' });
   fake.participants = [host()];
-  await runSchedulerTick(db); await runSchedulerTick(db);
+  await runSchedulerTick(serverDb); await runSchedulerTick(serverDb);
   assert.equal(fake.egressStarted.length, 1);
   const recs = (await db.collection('liveRecordings').get()).docs.map(d => d.data());
   assert.equal(recs.length, 1); assert.equal(recs[0].sessionId, 'auto'); assert.equal(recs[0].auto, true);

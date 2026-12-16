@@ -16,7 +16,7 @@ const STACK = [
   { name: 'Firebase Storage', desc: 'Profile photos, access-controlled by storage rules.' },
   { name: 'Firebase Hosting', desc: 'Serves the app itself at centerfloorfitness.web.app.' },
   { name: 'Backblaze B2', desc: 'Private storage for recorded classes, thumbnails, and files shared in Class Chat. Nothing is public — every file is opened through a short-lived signed link.' },
-  { name: 'Netlify Functions', desc: 'Two small server endpoints: one that reads the class calendar, one that checks permissions and hands out the signed Backblaze links.' },
+  { name: 'Cloudflare Worker', desc: 'The secure server: joining, billing, file links, live classes, the class calendar and notifications.' },
   { name: 'Firebase Admin SDK', desc: 'Lets the media function read Firestore and verify sign-in tokens with full server-side privileges.' },
   { name: 'EmailJS', desc: 'Sends the verification-code and invite emails from the browser.' },
   { name: 'Google Calendar', desc: 'Public class calendar feed used for the calendar page and the next-class banner.' },

@@ -1,4 +1,4 @@
-// Billing rules shared by the browser and the `billing` Netlify function, so prices,
+// Billing rules shared by the browser and the `billing` server endpoint, so prices,
 // password rules and how session credits are used are defined exactly once.
 // Pure functions only — no Firebase, no DOM.
 

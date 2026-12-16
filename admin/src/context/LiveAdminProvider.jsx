@@ -26,12 +26,16 @@ export function LiveAdminProvider({ profile, children }) {
   const scheduledList = useMemo(() => scheduled.rows.map(withMs).sort((a, b) => (a.scheduledFor || 0) - (b.scheduledFor || 0)), [scheduled.rows]);
   const historyList = useMemo(() => history.rows.map(withMs), [history.rows]);
 
-  // Who's connected right now, straight from LiveKit through the server (every few seconds).
+  // Who's connected right now, straight from LiveKit through the server. Every few seconds while
+  // a class is on air; otherwise once a minute, and not at all in a hidden tab (the server has a
+  // daily request limit).
+  const onAir = Boolean(liveSession);
   const [server, setServer] = useState(null);
   const [serverError, setServerError] = useState('');
   useEffect(() => {
     let cancelled = false;
     const poll = async () => {
+      if (document.hidden && !onAir) return;
       try {
         const data = await callLive('admin-status');
         if (cancelled) return;
@@ -40,9 +44,10 @@ export function LiveAdminProvider({ profile, children }) {
       } catch (err) { if (!cancelled) setServerError(err.message || 'Couldn’t reach the Élan server.'); }
     };
     poll();
-    const id = setInterval(poll, 5000);
-    return () => { cancelled = true; clearInterval(id); };
-  }, []);
+    const id = setInterval(poll, onAir ? 5000 : 60_000);
+    document.addEventListener('visibilitychange', poll);
+    return () => { cancelled = true; clearInterval(id); document.removeEventListener('visibilitychange', poll); };
+  }, [onAir]);
 
   const value = useMemo(() => ({
     profile, liveSession, scheduledList, historyList, instructors: instructors.rows,

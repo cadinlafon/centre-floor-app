@@ -54,7 +54,7 @@ function rateLimited(uid, route) {
 }
 
 // ── HTTP helpers ─────────────────────────────────────────────────────────────
-function corsHeaders(env, origin) {
+export function corsHeaders(env, origin) {
   const allowed = String(env.ALLOWED_ORIGINS || '').split(',').map(s => s.trim()).filter(Boolean);
   const ok = origin && (allowed.includes(origin) || (env.ALLOW_LOCALHOST === '1' && /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)));
   return ok ? { 'access-control-allow-origin': origin, 'access-control-allow-methods': 'GET, POST, PUT, OPTIONS', 'access-control-allow-headers': 'authorization, content-type', 'access-control-max-age': '86400', vary: 'origin' } : { vary: 'origin' };
@@ -209,8 +209,3 @@ export async function handleCron(env, fetcher, now = Date.now()) {
   log.subrequests = ctx.used;
   return log;
 }
-
-export default {
-  fetch: (request, env) => handleFetch(request, env),
-  scheduled: (event, env, ctx) => { ctx.waitUntil(handleCron(env, undefined, event.scheduledTime)); },
-};

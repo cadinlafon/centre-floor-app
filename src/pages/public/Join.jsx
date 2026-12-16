@@ -9,6 +9,8 @@ import { createTestToken, useBillingSettings, usePlans } from '../../lib/billing
 import { passwordProblems } from '../../features/billing/shared';
 import { CardForm, PasswordChecklist, PlanPicker } from '../../components/billing';
 import { Alert, EMPTY_CARD, Field, PrimaryBtn } from '../../components/billingStyles';
+import DailyLimitPopup from '../../components/DailyLimitPopup';
+import { DAILY_LIMIT_CODE } from '../../lib/dailyLimit';
 
 // /join/<token> — the one-time secure link from the approval email.
 // Studio and free members set a password; paid online members also choose a plan and pay.
@@ -24,6 +26,7 @@ const CLASS_LABEL = { monwed: 'Mon / Wed class', tuethu: 'Tue / Thu class', both
 const PROBLEM = {
   used: ['✅', 'This link was already used', 'Your account is set up — just sign in.'],
   expired: ['⏰', 'This link has expired', 'Join links only last a few days. Ask the studio to send you a new one.'],
+  limit: ['⏳', 'We have hit our daily limit', 'Please try again tomorrow. Your link still works.'],
   invalid: ['🔒', 'This link isn’t valid', 'Check that you opened the whole link from your email, or ask the studio for a new one.'],
 };
 
@@ -40,10 +43,15 @@ export default function Join() {
   const [cardErrors, setCardErrors] = useState({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [atLimit, setAtLimit] = useState(false);
 
   useEffect(() => {
     let off = false;
-    callAccess('check', { token }).then(r => { if (!off) setInvite(r); }).catch(() => { if (!off) setInvite({ valid: false, reason: 'invalid' }); });
+    callAccess('check', { token }).then(r => { if (!off) setInvite(r); }).catch((err) => {
+      if (off) return;
+      if (err.code === DAILY_LIMIT_CODE) { setAtLimit(true); setInvite({ valid: false, reason: 'limit' }); }
+      else setInvite({ valid: false, reason: 'invalid' });
+    });
     return () => { off = true; };
   }, [token]);
 
@@ -77,7 +85,8 @@ export default function Join() {
       await signInWithEmailAndPassword(auth, r.email, pw.password);
       navigate('/home', { replace: true });
     } catch (err) {
-      setError(err.message || 'Something went wrong. Please try again.');
+      if (err.code === DAILY_LIMIT_CODE) setAtLimit(true);
+      else setError(err.message || 'Something went wrong. Please try again.');
       setBusy(false);
     }
   }
@@ -85,11 +94,12 @@ export default function Join() {
   if (!invite) return <PublicLayout><Center role="status"><div className="i">🔐</div><p>Checking your link…</p></Center></PublicLayout>;
   if (!invite.valid) {
     const [i, t, p] = PROBLEM[invite.reason] || PROBLEM.invalid;
-    return <PublicLayout><Center><div className="i">{i}</div><h2>{t}</h2><p>{p}</p><p><Link to="/login">Sign in</Link> · <Link to="/contact">Contact the studio</Link></p></Center></PublicLayout>;
+    return <PublicLayout>{atLimit && <DailyLimitPopup onClose={() => setAtLimit(false)} />}<Center><div className="i">{i}</div><h2>{t}</h2><p>{p}</p><p><Link to="/login">Sign in</Link> · <Link to="/contact">Contact the studio</Link></p></Center></PublicLayout>;
   }
 
   return (
     <PublicLayout>
+      {atLimit && <DailyLimitPopup onClose={() => setAtLimit(false)} />}
       <Wrap>
         <h1>Welcome, {invite.name.split(' ')[0]}! 🎉</h1>
         <p className="lead">You’re approved for <b>{invite.type === 'free' ? `${invite.optionName || 'Free access'} · ` : ''}{CLASS_LABEL[invite.class] || 'Élan'}</b>. {online ? 'Set your password, choose your sessions and you’re in.' : 'Set your password and you’re in.'}</p>

@@ -1,5 +1,5 @@
 // Local stand-ins, used only by `npm run local`:
-//   :8888  the Netlify functions (the real code) and the notifications Worker (the real code)
+//   :8888  the server’s /api endpoints (the real code in server/) and the notifications Worker (the real code)
 //   :8889  file storage that behaves like the Backblaze bucket, saving under scripts/local/.data
 import http from 'node:http';
 import fs from 'node:fs/promises';
@@ -71,7 +71,7 @@ async function send(res, response) {
   res.end(Buffer.from(await response.arrayBuffer()));
 }
 
-/** Sample classes, in place of the studio's real calendar (same shape the calendar function returns). */
+/** Sample classes, in place of the studio's real calendar (same shape the calendar endpoint returns). */
 function sampleCalendar(limit = 5) {
   const items = [];
   for (let day = 0; day < 28; day++) {
@@ -103,7 +103,7 @@ export async function startServers({ project, apiPort, storagePort }) {
 
   const functions = {};
   for (const name of ['media', 'access', 'data', 'billing', 'live']) {
-    functions[name] = (await import(`../../netlify/functions/${name}.js`)).default;
+    functions[name] = (await import(`../../server/functions/${name}.js`)).default;
   }
   const worker = await import('../../workers/notifications/src/index.js');
   const workerEnv = {
@@ -122,7 +122,11 @@ export async function startServers({ project, apiPort, storagePort }) {
         req.url = req.url.slice('/notify-api'.length);
         return await send(res, await worker.handleFetch(toRequest(req, apiPort), workerEnv));
       }
-      const name = /^\/\.netlify\/functions\/([\w-]+)/.exec(pathname)?.[1];
+      const name = /^\/api\/([\w-]+)/.exec(pathname)?.[1];
+      if (name === 'status') {
+        res.writeHead(200, { ...CORS, 'content-type': 'application/json' });
+        return res.end(JSON.stringify({ ok: true, registrationPaused: process.env.LOCAL_DAILY_LIMIT === '1' }));
+      }
       if (name === 'calendar') {
         res.writeHead(200, { ...CORS, 'content-type': 'application/json' });
         const limit = Math.min(20, Number(new URL(req.url, 'http://api').searchParams.get('limit')) || 5);

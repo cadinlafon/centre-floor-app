@@ -13,9 +13,11 @@ const people = {
   coach: { id: 'coach', name: 'Coach', status: 'approved', role: 'admin' },
   mia: { id: 'mia', name: 'Mia', status: 'approved', role: 'student' },
 };
-const real = await import(`${ROOT}/netlify/lib/server.js`);
-mock.module(`${ROOT}/netlify/lib/server.js`, { namedExports: { ...real, getDb: () => db, getCallerUser: async (_d, ev) => people[ev.headers.get('x-test-user')] || null } });
-const { default: handler } = await import(`${ROOT}/netlify/functions/access.js`);
+// The database the server code is given: the Admin SDK, or the Worker's stand-in (see worker-backend-loader.mjs).
+const serverDb = process.env.WORKER_BACKEND ? (await import(`${ROOT}/workers/notifications/src/compat/firestore.js`)).getFirestore() : db;
+const real = await import(`${ROOT}/server/lib/server.js`);
+mock.module(`${ROOT}/server/lib/server.js`, { namedExports: { ...real, getDb: () => serverDb, getCallerUser: async (_d, ev) => people[ev.headers.get('x-test-user')] || null } });
+const { default: handler } = await import(`${ROOT}/server/functions/access.js`);
 
 const call = async (user, body) => {
   const res = await handler(new Request('http://t/access', { method: 'POST', headers: user ? { 'x-test-user': user } : {}, body: JSON.stringify(body) }));

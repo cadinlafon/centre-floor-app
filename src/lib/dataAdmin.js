@@ -1,17 +1,10 @@
 import { auth } from './firebase';
+import { apiUrl } from './serverUrl';
 
-// The `data` Netlify function (Élan Admin → Data). Same Netlify site as the access function.
-function dataUrl() {
-  const own = import.meta.env.VITE_DATA_FUNCTION_URL;
-  if (typeof own === 'string' && own.trim()) return own.trim();
-  const access = import.meta.env.VITE_ACCESS_FUNCTION_URL;
-  if (typeof access === 'string' && /\/access\/?$/.test(access.trim())) return access.trim().replace(/\/access\/?$/, '/data');
-  return '/.netlify/functions/data';
-}
-
+// Élan Admin → Data (the server’s `data` endpoint).
 export async function callData(action, payload = {}) {
   const token = auth.currentUser ? await auth.currentUser.getIdToken() : '';
-  const res = await fetch(dataUrl(), {
+  const res = await fetch(apiUrl('data'), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
     body: JSON.stringify({ action, ...payload }),
