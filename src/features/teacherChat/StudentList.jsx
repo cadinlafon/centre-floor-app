@@ -10,7 +10,8 @@ import { sortStudents } from './shared';
 // The teacher's side of Teacher Chat: every student, unread messages on top.
 
 const rise = keyframes`from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; }`;
-const Page = styled.div`padding: 1.25rem; max-width: 640px; margin: 0 auto;
+// The width is set outright: inside Élan Admin's column, auto margins would otherwise let long previews widen the page.
+const Page = styled.div`width: 100%; box-sizing: border-box; padding: 1.25rem; max-width: 640px; margin: 0 auto;
   h1 { font-family: var(--font-display, Georgia, serif); font-size: 1.4rem; color: var(--brown-dark); margin: 0 0 0.15rem; }
   .sub { font-size: 0.85rem; color: var(--text-muted); margin: 0 0 0.9rem; }`;
 const Search = styled.input`width: 100%; box-sizing: border-box; padding: 0.7rem 0.95rem; margin-bottom: 0.9rem; border-radius: 14px;

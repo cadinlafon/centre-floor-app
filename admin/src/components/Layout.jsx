@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { NavLink } from 'react-router-dom';
-import styled from 'styled-components';
+import { NavLink, useLocation } from 'react-router-dom';
+import styled, { keyframes } from 'styled-components';
 import { signOut } from 'firebase/auth';
 import { auth } from '@shared/lib/firebase';
 import { useTheme } from '@shared/hooks/useTheme';
@@ -10,14 +10,26 @@ import { MEMBER_SITE_URL } from '../config';
 import { useBroadcast, useLiveAdmin } from '../context/contexts';
 import { Banner, Btn, Pill } from '../ui';
 
-const Shell = styled.div`min-height: 100vh; background: var(--bg-primary); display: flex; flex-direction: column;`;
+// Phones, upright or on their side: the sidebar gives way to a bottom bar and a slide-up menu.
+const PHONE = '@media (max-width: 860px), (pointer: coarse) and (max-height: 500px)';
+
+const Shell = styled.div`
+  min-height: 100vh; background: var(--bg-primary); display: flex; flex-direction: column;
+  --admin-top: calc(54px + env(safe-area-inset-top));
+  --admin-tabs: calc(60px + env(safe-area-inset-bottom));
+`;
 const Top = styled.header`
   position: sticky; top: 0; z-index: 100; display: flex; align-items: center; gap: 0.9rem; flex-wrap: wrap;
   padding: 0.6rem 1.1rem; background: var(--bg-card); border-bottom: 1.5px solid var(--border);
   .brand { font-family: Georgia, serif; font-weight: 700; font-size: 1.15rem; color: var(--brown-dark); white-space: nowrap; small { font-family: system-ui, sans-serif; font-size: 0.65rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-muted); margin-left: 0.4rem; } }
   .grow { flex: 1; }
+  ${PHONE} {
+    min-height: var(--admin-top); gap: 0.5rem; row-gap: 0.25rem;
+    padding: calc(0.45rem + env(safe-area-inset-top)) max(0.8rem, env(safe-area-inset-right)) 0.45rem max(0.8rem, env(safe-area-inset-left));
+    .brand small, .wide { display: none !important; }
+  }
 `;
-const Body = styled.div`display: flex; flex: 1; min-width: 0; @media (max-width: 860px) { flex-direction: column; }`;
+const Body = styled.div`display: flex; flex: 1; min-width: 0; ${PHONE} { flex-direction: column; }`;
 const Side = styled.nav`
   width: 210px; flex-shrink: 0; padding: 1rem 0.7rem; border-right: 1.5px solid var(--border); background: var(--bg-card); position: sticky; top: 52px; align-self: flex-start; height: calc(100vh - 52px); overflow-y: auto;
   a { display: flex; align-items: center; gap: 0.65rem; padding: 0.6rem 0.75rem; border-radius: 10px; font-size: 0.88rem; font-weight: 600; color: var(--text-secondary); text-decoration: none; margin-bottom: 0.2rem; }
@@ -26,10 +38,59 @@ const Side = styled.nav`
   .count { margin-left: auto; min-width: 19px; height: 19px; padding: 0 0.3rem; border-radius: 999px; background: #dc2626; color: white; font-size: 0.68rem; display: inline-flex; align-items: center; justify-content: center; }
   .label { font-size: 0.64rem; font-weight: 800; letter-spacing: 0.1em; text-transform: uppercase; color: var(--text-muted); padding: 0.7rem 0.75rem 0.3rem; }
   .group:first-child .label { padding-top: 0; }
-  @media (max-width: 860px) { .group { display: flex; align-items: center; gap: 0.2rem; } .label { padding: 0 0.4rem; } }
-  @media (max-width: 860px) { width: auto; height: auto; position: static; display: flex; overflow-x: auto; border-right: none; border-bottom: 1.5px solid var(--border); padding: 0.4rem; a { margin: 0; white-space: nowrap; } }
+  ${PHONE} { display: none; }
 `;
-const Main = styled.main`flex: 1; min-width: 0; padding: 1.2rem; display: flex; flex-direction: column; gap: 0.8rem;`;
+const Main = styled.main`
+  flex: 1; min-width: 0; padding: 1.2rem; display: flex; flex-direction: column; gap: 0.8rem;
+  ${PHONE} {
+    padding: 0.8rem max(0.8rem, env(safe-area-inset-right)) calc(var(--admin-tabs) + 0.8rem) max(0.8rem, env(safe-area-inset-left));
+    /* A chat fills exactly the room between the top bar and the bottom bar. */
+    .chat-surface { height: calc(var(--vl-height, 100dvh) - var(--admin-top) - var(--admin-tabs) - 1.6rem); width: 100%; }
+    html[data-keyboard-open] & { padding-bottom: 0.8rem; .chat-surface { height: calc(var(--vl-height, 100dvh) - var(--admin-top) - 1.6rem); } }
+  }
+`;
+
+const Tabs = styled.nav`
+  display: none;
+  ${PHONE} {
+    display: flex; position: fixed; left: 0; right: 0; bottom: 0; z-index: 90; height: var(--admin-tabs);
+    padding: 0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+    background: var(--bg-card); border-top: 1.5px solid var(--border); box-shadow: 0 -2px 12px rgba(92, 45, 10, 0.08);
+  }
+  html[data-keyboard-open] & { display: none; }
+  a, button {
+    flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; position: relative;
+    border: 0; background: none; cursor: pointer; text-decoration: none; color: var(--text-muted); font-size: 0.66rem; font-weight: 600;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .icon { font-size: 1.25rem; line-height: 1; padding: 3px 14px; border-radius: 999px; transition: background-color 0.18s ease; }
+  .on { color: var(--brown-dark); font-weight: 800; }
+  .on .icon { background: var(--bg-secondary); }
+  .count { position: absolute; top: 6px; left: calc(50% + 8px); min-width: 17px; height: 17px; padding: 0 4px; border-radius: 999px; background: #dc2626; color: white; font-size: 0.62rem; display: inline-flex; align-items: center; justify-content: center; }
+`;
+
+const fade = keyframes`from { opacity: 0; } to { opacity: 1; }`;
+const slideUp = keyframes`from { transform: translateY(100%); } to { transform: none; }`;
+const Scrim = styled.div`
+  position: fixed; inset: 0; z-index: 500; background: rgba(30, 14, 0, 0.45); display: flex; align-items: flex-end; justify-content: center; animation: ${fade} 0.18s ease-out;
+`;
+const Sheet = styled.div`
+  width: min(100%, 560px); max-height: 85%; overflow-y: auto; overscroll-behavior: contain;
+  background: var(--bg-card); border-radius: 22px 22px 0 0; box-shadow: var(--shadow-lg);
+  padding: 0.4rem max(0.9rem, env(safe-area-inset-right)) calc(1rem + env(safe-area-inset-bottom)) max(0.9rem, env(safe-area-inset-left));
+  animation: ${slideUp} 0.28s cubic-bezier(0.2, 0.9, 0.3, 1);
+  .head { position: sticky; top: -0.4rem; z-index: 1; display: flex; align-items: center; justify-content: space-between; gap: 0.6rem; padding: 0.6rem 0 0.4rem; background: var(--bg-card); }
+  .head b { font-size: 0.95rem; color: var(--text-primary); }
+  .label { font-size: 0.64rem; font-weight: 800; letter-spacing: 0.1em; text-transform: uppercase; color: var(--text-muted); margin: 0.6rem 0 0.4rem; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(100px, 1fr)); gap: 0.5rem; }
+  .grid a { position: relative; min-height: 76px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px; padding: 0.5rem 0.25rem; text-align: center; border-radius: 14px; border: 1.5px solid var(--border); background: var(--bg-primary); color: var(--text-primary); text-decoration: none; font-size: 0.74rem; font-weight: 600; line-height: 1.2; }
+  .grid a span { font-size: 1.4rem; line-height: 1; }
+  .grid a.active { border-color: var(--amber); background: var(--bg-secondary); }
+  .grid a .count { position: absolute; top: 6px; right: 8px; min-width: 18px; height: 18px; border-radius: 999px; background: #dc2626; color: white; font-size: 0.65rem; display: inline-flex; align-items: center; justify-content: center; }
+  .foot { display: flex; gap: 0.6rem; margin-top: 1rem; }
+  .foot > * { flex: 1; justify-content: center; text-align: center; min-height: 44px; }
+  @media (prefers-reduced-motion: reduce) { animation: none; }
+`;
 
 // Élan Admin: the member app's admin tools, then everything for live classes.
 const NAV = [
@@ -63,6 +124,27 @@ export default function Layout({ children, liveAccess = true }) {
   const [now, setNow] = useState(Date.now);
   useEffect(() => { const id = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(id); }, []);
 
+  // The phone menu closes as soon as a page is picked (and on Escape).
+  const { pathname } = useLocation();
+  const [menuFor, setMenuFor] = useState(null); // the page it was opened on
+  const menuOpen = menuFor === pathname;
+  useEffect(() => {
+    if (!menuOpen) return undefined;
+    const onKey = e => { if (e.key === 'Escape') setMenuFor(null); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [menuOpen]);
+
+  const groups = NAV.filter(g => !g.live || liveAccess)
+    .map(g => ({ ...g, items: g.items.filter(([to]) => to !== '/student-chat' || chat.isTeacher) }));
+  // The four pages reached for most on a phone; everything else is under Menu.
+  const tabs = [
+    ['/', '📊', 'Overview'], ['/users', '👥', 'Users'], ['/videos', '🎬', 'Videos'],
+    chat.isTeacher ? ['/student-chat', '🎓', 'Chat'] : ['/notices', '📌', 'Notices'],
+  ];
+  const onTab = to => (to === '/' ? pathname === '/' : pathname === to || pathname.startsWith(`${to}/`));
+  const signOutSafely = () => { if (!broadcasting || confirm('You are broadcasting. Signing out will stop the camera. Continue?')) signOut(auth); };
+
   const broadcasting = ['live', 'reconnecting'].includes(state.phase);
   const onAir = Boolean(liveSession);
   const elapsed = liveSession?.startedAt ? formatDuration((now - liveSession.startedAt) / 1000) : '';
@@ -94,17 +176,17 @@ export default function Layout({ children, liveAccess = true }) {
           : <Pill $tone="off">OFFLINE</Pill>}
         {onAir && <span style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', fontVariantNumeric: 'tabular-nums' }}>⏱ {elapsed}{server?.viewers != null ? ` · 👁 ${server.viewers}` : ''}</span>}
         <span className="grow" />
-        <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>{profile?.name}</span>
+        <span className="wide" style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>{profile?.name}</span>
         <Btn $sm onClick={toggleTheme} aria-label="Toggle dark mode">{isDark ? '☀️' : '🌙'}</Btn>
-        <Btn as="a" $sm href={MEMBER_SITE_URL} target="_blank" rel="noreferrer">Member app ↗</Btn>
-        <Btn $sm onClick={() => { if (!broadcasting || confirm('You are broadcasting. Signing out will stop the camera. Continue?')) signOut(auth); }}>Sign out</Btn>
+        <Btn className="wide" as="a" $sm href={MEMBER_SITE_URL} target="_blank" rel="noreferrer">Member app ↗</Btn>
+        <Btn className="wide" $sm onClick={signOutSafely}>Sign out</Btn>
       </Top>
       <Body>
         <Side aria-label="Élan Admin">
-          {NAV.filter(g => !g.live || liveAccess).map(g => (
+          {groups.map(g => (
             <div key={g.group} className="group">
               <div className="label">{g.group}</div>
-              {g.items.filter(([to]) => to !== '/student-chat' || chat.isTeacher).map(([to, icon, label]) => (
+              {g.items.map(([to, icon, label]) => (
                 <NavLink key={to} to={to} end={to === '/' || to === '/live'}>
                   <span>{icon}</span>{label}
                   {to === '/student-chat' && chat.unread > 0 && <b className="count">{chat.unread}</b>}
@@ -119,6 +201,44 @@ export default function Layout({ children, liveAccess = true }) {
           {children}
         </Main>
       </Body>
+
+      <Tabs aria-label="Élan Admin tabs">
+        {tabs.map(([to, icon, label]) => (
+          <NavLink key={to} to={to} end={to === '/'} className={onTab(to) ? 'on' : ''}>
+            <span className="icon">{icon}</span>{label}
+            {to === '/student-chat' && chat.unread > 0 && <b className="count">{chat.unread}</b>}
+          </NavLink>
+        ))}
+        <button type="button" className={menuOpen || !tabs.some(([to]) => onTab(to)) ? 'on' : ''} aria-haspopup="dialog" aria-expanded={menuOpen} onClick={() => setMenuFor(pathname)}>
+          <span className="icon">☰</span>Menu
+        </button>
+      </Tabs>
+
+      {menuOpen && (
+        <Scrim onClick={e => { if (e.target === e.currentTarget) setMenuFor(null); }}>
+          <Sheet role="dialog" aria-modal="true" aria-label="Menu">
+            <div className="head"><b>{profile?.name || 'Menu'}</b><Btn $sm onClick={() => setMenuFor(null)} aria-label="Close menu">✕</Btn></div>
+            {groups.map(g => (
+              <div key={g.group}>
+                <div className="label">{g.group}</div>
+                <div className="grid">
+                  {g.items.map(([to, icon, label]) => (
+                    // Picking the page already open should still close the menu.
+                    <NavLink key={to} to={to} end={to === '/' || to === '/live'} onClick={() => setMenuFor(null)}>
+                      <span>{icon}</span>{label}
+                      {to === '/student-chat' && chat.unread > 0 && <b className="count">{chat.unread}</b>}
+                    </NavLink>
+                  ))}
+                </div>
+              </div>
+            ))}
+            <div className="foot">
+              <Btn as="a" href={MEMBER_SITE_URL} target="_blank" rel="noreferrer">Member app ↗</Btn>
+              <Btn onClick={signOutSafely}>Sign out</Btn>
+            </div>
+          </Sheet>
+        </Scrim>
+      )}
     </Shell>
   );
 }

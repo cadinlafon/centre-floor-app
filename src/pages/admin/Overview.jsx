@@ -16,6 +16,10 @@ const Grid = styled.div`
   grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
   gap: 1rem;
   margin-bottom: 2rem;
+  @media (max-width: 520px) {
+    grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.6rem; margin-bottom: 1rem;
+    > button { padding: 0.9rem; }
+  }
 `;
 const Card = styled.button`
   text-align: left; width: 100%; font: inherit; color: inherit; cursor: pointer;
